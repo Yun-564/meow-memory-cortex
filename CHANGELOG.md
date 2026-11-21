@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.35.0-cortex-p1 (2026-11-21) — fork of meow-memory
+
+### 新增：P1 语义联想检索（RFC-001 改造二）
+
+- 新增 `src/vector.ts`：零依赖嵌入层——bigram 词频向量 + 余弦 + RRF 融合；`embed()/embedRow()` 为 provider 接口，未来可换 onnxruntime-node/bge 或 API embedding，存储与融合层不变。
+- 新增 `vec` 表：写入记忆即算向量，content/title/keywords 改动时自动重算（db.insert/update 内联钩子）。
+- `memory_search`：BM25×衰减 排名与向量余弦排名 **RRF 融合**——关键词打不中但词面结构相近的记忆也能进榜；融合失败回退纯关键词排名。
+- 每消息联想命中：`buildHitInjection` 在关键词命中之外，按全文向量余弦追加注入（`semantic.topK` 预算 + `semantic.minSim` 阈值防噪音）——与关键词链路互补（关键词匹配面=keywords，语义匹配面=全文）。
+- 设置页新增「语义联想检索（P1）」分组（开关/追加条数/最小相似度），zh/en/pt-br 三语包对齐。
+- 测试：`tests/semantic.test.mjs` 16 项；上游 677 项回归、decay 17 项、smoke 29 项全绿。
+
 ## v0.34.0-cortex-p0 (2026-11-21) — fork of meow-memory
 
 ### 新增：P0 渐变遗忘（RFC-001 改造一）

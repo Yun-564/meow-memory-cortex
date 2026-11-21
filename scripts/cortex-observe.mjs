@@ -1,0 +1,75 @@
+// meow-memory-cortex — P0-P2 观察期体检（只读）。
+// 用法：node scripts/cortex-observe.mjs [memory.db 路径] [dream-debug.log 路径]
+// 输出：每维度一行摘要（绿/黄/红判定留给 AI 汇总，脚本只给事实）。
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+
+const dbPath = process.argv[2] ?? 'D:/记忆/.dsh-meow/memory.db'
+const logPath = process.argv[3] ?? join(dirname(dbPath), 'dream-debug.log')
+const db = new DatabaseSync(dbPath, { readOnly: true })
+
+const q = (sql, ...args) => db.prepare(sql).all(...args)
+const one = (sql, ...args) => db.prepare(sql).get(...args)
+
+const now = Date.now()
+const DAY = 86_400_000
+const levels = ['soul', 'user', 'project', 'fact', 'lesson', 'topic', 'rules']
+
+// 1. 条目总量与 active
+let totalActive = 0
+const byLevel = {}
+for (const lv of levels) {
+  const n = one(`SELECT COUNT(*) AS n FROM ${lv} WHERE status='active'`).n
+  byLevel[lv] = n
+  totalActive += n
+}
+console.log(`[P0 总量] active=${totalActive} ${levels.map((l) => `${l}:${byLevel[l]}`).join(' ')}`)
+
+// 2. 最近 3 天被归档的条目（误杀抽查素材）+ 红线检查
+const archivedRows = []
+for (const lv of levels) {
+  const rows = q(`SELECT id, importance, updated_at, content FROM ${lv} WHERE status='archived' AND updated_at > ?`, now - 3 * DAY)
+  for (const r of rows) archivedRows.push({ ...r, level: lv })
+}
+const redline = archivedRows.filter((r) => r.importance >= 4)
+console.log(`[P0 归档] 近3天归档=${archivedRows.length} 红线误杀(importance>=4)=${redline.length} ${redline.length > 0 ? '<<< RED' : ''}`)
+for (const r of archivedRows.slice(0, 3)) console.log(`  - [${r.level} imp${r.importance}] ${String(r.content).slice(0, 40)}`)
+
+// 3. 检索强化（hit_count 分布）
+const hitRows = []
+for (const lv of levels) {
+  for (const r of q(`SELECT id, hit_count, last_accessed_at, content FROM ${lv} WHERE status='active' AND hit_count > 0`)) hitRows.push(r)
+}
+hitRows.sort((a, b) => b.hit_count - a.hit_count)
+console.log(`[P0 强化] 有命中条目=${hitRows.length} 近3天被用=${hitRows.filter((r) => r.last_accessed_at > now - 3 * DAY).length}`)
+for (const r of hitRows.slice(0, 3)) console.log(`  - hit${r.hit_count} ${String(r.content).slice(0, 40)}`)
+
+// 4. vec 覆盖率（P1 写入全量）
+const vecN = one(`SELECT COUNT(*) AS n FROM vec`).n
+const totalAll = levels.reduce((s, lv) => s + one(`SELECT COUNT(*) AS n FROM ${lv}`).n, 0)
+console.log(`[P1 向量] vec=${vecN} 条目=${totalAll} 覆盖率=${totalAll > 0 ? (vecN / totalAll).toFixed(2) : '-'} ${vecN < totalAll ? '(<<< 旧条目无向量，联想覆盖不全)' : ''}`)
+
+// 5. dream 日志扫 P0/P2 事件
+let decayLines = 0
+let consLines = 0
+let verifyLines = 0
+let logTail = ''
+if (existsSync(logPath)) {
+  const log = readFileSync(logPath, 'utf8')
+  const lines = log.split('\n')
+  for (const l of lines) {
+    if (l.includes('渐变遗忘归档')) decayLines++
+    if (l.includes('consolidate')) consLines++
+    if (l.includes('verify')) verifyLines++
+  }
+  logTail = lines.slice(-6).join('\n')
+}
+console.log(`[P0/P2 日志] 归档扫描=${decayLines} 归纳轮=${consLines} 验证轮=${verifyLines}`)
+
+// 6. 最近 3 天新写入的 rules（归纳沉淀产物抽查）
+const newRules = []
+for (const r of q(`SELECT id, content, created_at, source_session FROM rules WHERE created_at > ? ORDER BY created_at DESC LIMIT 5`, now - 3 * DAY)) newRules.push(r)
+console.log(`[P2 规律] 近3天新rules=${newRules.length}`)
+for (const r of newRules) console.log(`  - ${String(r.content).slice(0, 60)}`)
+db.close()

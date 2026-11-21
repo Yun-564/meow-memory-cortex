@@ -293,6 +293,26 @@ export class MemoryDb {
       updated_at INTEGER NOT NULL
     )`)
     this.upgrade()
+    this.backfillVecs()
+  }
+
+  /** P1 向量回填：老库升级后为缺失向量的条目一次性补齐（构造函数调用，幂等）。
+   *  只在 vec 行数 < 条目总数时执行（正常库零开销）。 */
+  private backfillVecs(): void {
+    try {
+      const vecN = (this.p(`SELECT COUNT(*) AS n FROM vec`).get() as { n: number }).n
+      let total = 0
+      for (const level of LEVELS) total += (this.p(`SELECT COUNT(*) AS n FROM ${level}`).get() as { n: number }).n
+      if (vecN >= total) return
+      for (const level of LEVELS) {
+        const rows = this.p(`SELECT * FROM ${level}`).all() as Record<string, unknown>[]
+        for (const r of rows) {
+          const row = this.fromRow(level, r)
+          if (this.p(`SELECT 1 FROM vec WHERE id = ?`).get(row.id)) continue
+          this.upsertVec(row.id, embedRow(row))
+        }
+      }
+    } catch { /* 回填失败不阻塞开库 */ }
   }
 
   /** 幂等升级：缺列补列；旧 UUID id 按 created_at 重排为时间前缀 id；

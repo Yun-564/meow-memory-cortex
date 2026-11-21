@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.36.0-cortex-p2 (2026-11-21) — fork of meow-memory
+
+### 新增：P2 自动归纳巩固（RFC-001 改造三）
+
+- 新增 `src/cluster.ts`：vec 余弦贪心聚类——相似度双阈值（simHigh 并入 / simLow 近邻提示不并入）× 出现频率门槛（minSize）× 提案上限（maxClusters）；典型事例=距质心最近成员；特殊点=非典型成员相对典型的高频差异词（图式例外槽 delta）。
+- dream 流程新增两轮：**归纳轮**（素材=候选簇，prompt 指示生成三层结构规律条目：高层规律 rules 层 + 典型事例原文 + 特殊点 delta；一致性判定=吸收/新建/冲突记例外）与**验证轮**（外置大脑三查：覆盖性/一致性/可逆性，不过则修正或归档——宁可没有规律，不可有错误规律）。素材渲染与指导文案外置（dream-consolidate.md / dream-verify.md，zh/en/pt-br）。
+- 配置 `consolidate`（enabled/minSize/simHigh/simLow/maxClusters）走活配置 getter（与 rulesReviewDays 同模式）；设置页新增「自动归纳巩固（P2）」分组，三语包对齐。
+- 测试：`tests/cluster.test.mjs` 16 项（双阈值/频率门槛/典型与特殊点/上限/归纳验证轮注入与文案）；上游 677 项回归、decay 17、semantic 16、smoke 29 全绿。
+
 ## v0.35.0-cortex-p1 (2026-11-21) — fork of meow-memory
 
 ### 新增：P1 语义联想检索（RFC-001 改造二）

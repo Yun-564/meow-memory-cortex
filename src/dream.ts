@@ -41,6 +41,18 @@ import { readSeen, readWritten } from './inject.js'
 import { workspaceOf } from './tools.js'
 import { DEFAULT_RULES_REVIEW_DAYS } from './defaults.js'
 import { PLUGIN_SOURCE } from './source.js'
+import { clusterCandidates, CONSOLIDATE_DEFAULTS, type Cluster, type ConsolidateConfig } from './cluster.js'
+import type { Vec } from './vector.js'
+
+/** P2 归纳配置的活读取器（index.ts apply 期注入，与 rulesReviewDays 的 getter 同模式）。 */
+let liveConsolidate: (() => ConsolidateConfig) | null = null
+export function setConsolidateGetter(fn: () => ConsolidateConfig): void {
+  liveConsolidate = fn
+}
+/** 当前归纳配置（参数显式 > 活配置 > 出厂默认）。 */
+function consolidateOf(explicit: ConsolidateConfig | undefined): ConsolidateConfig {
+  return explicit ?? liveConsolidate?.() ?? CONSOLIDATE_DEFAULTS
+}
 
 // ── 执行体（steer，主窗口） ─────────────────────────────────────────────────
 //
@@ -75,12 +87,14 @@ export interface DreamGroup {
   rows: MemoryRow[]
 }
 
-/** 一轮 = 一种记忆类型（原子 / topic / 项目总结）。 */
+/** 一轮 = 一种记忆类型（原子 / 归纳 / 验证 / topic / 项目总结）。 */
 export interface DreamRound {
-  kind: 'atomic' | 'topic' | 'project-summary'
+  kind: 'atomic' | 'consolidate' | 'verify' | 'topic' | 'project-summary'
   groups: DreamGroup[]
   /** 仅 project-summary 轮：本窗口涉及的项目名清单（AI 逐个调 memory_project 复查）。 */
   projects?: string[]
+  /** 仅 consolidate/verify 轮：候选簇（归纳素材 / 验证素材）。 */
+  clusters?: Cluster[]
 }
 
 /** 绝对时间戳（UTC 分钟级，与封存时间戳一致）。 */
@@ -125,6 +139,7 @@ export function collectDreamRounds(
   workspace: string,
   dir = '.dsh-meow',
   rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS,
+  consolidate: ConsolidateConfig = CONSOLIDATE_DEFAULTS,
 ): DreamRound[] {
   // 清单范围 = 本窗口建立（source_session）∪ 注入/检索/查阅（seen）∪ 写过（written，
   // v0.23.0——经 memory_project 全景看到条目后 update 它，不落任何旧痕迹（全景刻意不标记），
@@ -144,6 +159,23 @@ export function collectDreamRounds(
   }
   const rounds: DreamRound[] = []
   if (atomic.length > 0) rounds.push({ kind: 'atomic', groups: groupByProject(atomic) })
+  // P2 归纳候选：fact+lesson 范围内按 vec 余弦聚类（双阈值×出现频率门槛）。
+  // 一致性（与既有规律）不在聚类层判定——归纳轮由 AI 用记忆工具判断吸收/新建/例外。
+  const clusters: Cluster[] = []
+  if (consolidate.enabled && atomic.length > 0) {
+    try {
+      const vmap = db.vecMap()
+      const candidates = atomic
+        .filter((r) => r.level === 'fact' || r.level === 'lesson')
+        .map((r) => ({ id: r.id, level: r.level, content: r.content, vec: vmap.get(r.id) }))
+        .filter((c): c is { id: string; level: string; content: string; vec: Vec } => c.vec !== undefined)
+      clusters.push(...clusterCandidates(candidates, consolidate))
+    } catch { /* 聚类失败不阻塞 dream 其余轮 */ }
+  }
+  if (clusters.length > 0) {
+    rounds.push({ kind: 'consolidate', groups: [], clusters })
+    rounds.push({ kind: 'verify', groups: [], clusters })
+  }
   rounds.push({ kind: 'topic', groups: groupByProject(topic) }) // topic 轮默认触发（空轮也让 AI 回顾建新 topic）
   // 第 3 轮=项目总结：项目集合=候选条目 project 并集（projectList 自动排除 全局/未标记；
   // db.list 不筛状态，前序轮归档不会让轮数中途变化）。没碰过任何项目就不发这一轮。
@@ -171,6 +203,26 @@ function formatRow(r: MemoryRow, kwLabel: string, noneLabel: string): string {
 /** 第 2 轮（topic）与第 1/3 轮的指导文案已外置（v0.19.0）：prompts/zh/dream-topic.md /
  *  dream-atomic.md / dream-project-summary.md，改文件下一次 dream 即生效。 */
 
+/** 候选簇素材渲染（归纳/验证轮共用）：典型事例 + 成员（含特殊点 delta）+ 近邻。 */
+function renderClusters(clusters: Cluster[], lbl: (key: string, params?: Record<string, string>) => string): string {
+  return clusters
+    .map((c, i) => {
+      const one = (s: string): string => s.replace(/\s+/g, ' ').trim()
+      const parts: string[] = [`${lbl('dream.cluster.header', { n: String(i + 1) })}`]
+      parts.push(`- ${lbl('dream.cluster.typical')} [${c.typical.level}] ${one(c.typical.content)}`)
+      for (const m of c.members) {
+        if (m.id === c.typical.id) continue
+        const delta = m.delta && m.delta.length > 0 ? ` ｜ ${lbl('dream.cluster.delta')} ${m.delta.join(', ')}` : ''
+        parts.push(`- [${m.level}] ${one(m.content)}${delta}`)
+      }
+      if (c.near.length > 0) {
+        parts.push(`- ${lbl('dream.cluster.near')} ${c.near.map((n) => `[${n.level}] ${one(n.content)}`).join('；')}`)
+      }
+      return parts.join('\n')
+    })
+    .join('\n\n')
+}
+
 /** 构造一轮 dream 指令消息（各轮共用头部：封存时间戳 + 时间戳规则）。 */
 export function buildDreamMessage(
   db: ReturnType<typeof getDb>,
@@ -196,7 +248,11 @@ export function buildDreamMessage(
     }).split('\n'),
     '',
   ]
-  if (round.kind === 'project-summary') {
+  if (round.kind === 'consolidate' || round.kind === 'verify') {
+    // P2 归纳/验证轮：素材=候选簇（不带常规条目列表）。
+    const clustersText = renderClusters(round.clusters ?? [], lbl)
+    lines.push(...resolveSlotText(round.kind === 'consolidate' ? 'dream-consolidate' : 'dream-verify', { clusters: clustersText, groupMarker }).split('\n'))
+  } else if (round.kind === 'project-summary') {
     // 项目总结轮：不带条目列表——AI 自己逐个调 memory_project 看当前项目描述（用户拍板 2026-08-22）。
     lines.push(...resolveSlotText('dream-project-summary', { projects: (round.projects ?? []).join('、'), groupMarker }).split('\n'))
   } else {
@@ -395,11 +451,11 @@ export function disposeDreamHeartbeats(): void {
   for (const sid of [...dreamHeartbeats.keys()]) stopDreamHeartbeat(sid)
 }
 
-export function startWindowDream(ctx: Context, agent: { session?: { header?: { id?: string } } }, workspace: string, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS): boolean {
+export function startWindowDream(ctx: Context, agent: { session?: { header?: { id?: string } } }, workspace: string, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, consolidate?: ConsolidateConfig): boolean {
   const sessionId = agent.session?.header?.id
   if (!sessionId) return false
   const db = getDb(workspace, dir)
-  const rounds = collectDreamRounds(db, sessionId, workspace, dir, rulesReviewDays)
+  const rounds = collectDreamRounds(db, sessionId, workspace, dir, rulesReviewDays, consolidateOf(consolidate))
   if (rounds.length === 0) {
     // 无本窗口记忆（建立的 ∪ 提取过的都无）：也推进 last_dream_time（= 本窗口无可整理），避免 need=true 恒成立、每轮空扫到 24h
     db.finishDream(sessionId, Date.now())
@@ -436,7 +492,7 @@ export function startWindowDream(ctx: Context, agent: { session?: { header?: { i
  * 多组不分轮——只有第 0 组经 sendMemoryTurn 另起 turn，整个 dream 任务一个
  * turn、一根折叠横条）；steer 失败同旧行为：租约 30min 过期自愈兜底。
  */
-export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS): void {
+export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, consolidate?: ConsolidateConfig): void {
   const sessionId = (agent as { session?: { header?: { id?: string } } })?.session?.header?.id
   const ws = (agent as { session?: { header?: { cwd?: string } } })?.session?.header?.cwd
   if (typeof sessionId !== 'string' || typeof ws !== 'string' || ws.length === 0) return
@@ -460,7 +516,7 @@ export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: D
   const storedPlan = db.getDreamMeta(`dreamplan:${sessionId}`)
   const rounds: DreamRound[] = storedPlan !== undefined
     ? JSON.parse(storedPlan) as DreamRound[]
-    : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays)
+    : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays, consolidateOf(consolidate))
   const nextIdx = lease.group_idx + 1
   if (nextIdx < rounds.length) {
     // CAS 推进：多实例同收 turn-stopping 时只有一个成功，其余跳过

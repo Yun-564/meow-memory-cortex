@@ -22,6 +22,12 @@
 - dream.round.atomic: entradas de memória atômicas
 - dream.round.topic: entradas de memória de topic
 - dream.round.project-summary: resumo de projeto
+- dream.round.consolidate: consolidação
+- dream.round.verify: verificação
+- dream.cluster.header: Grupo {n}
+- dream.cluster.typical: Exemplo típico:
+- dream.cluster.delta: Exceções:
+- dream.cluster.near: Vizinhos (traços compartilhados, não mesclados):
 - dream.listHeader: [Entradas neste grupo]:
 - dream.groupHeader: [project: {name}]
 - dream.groupUnlabeled: sem projeto - informação global, ou faltando o rótulo de projeto

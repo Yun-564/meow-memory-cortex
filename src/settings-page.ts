@@ -130,6 +130,16 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    title: 'settings.group.consolidate',
+    fields: [
+      { key: 'enabled', sub: 'consolidate', label: 'settings.field.consolidateEnabled.label', type: 'bool', hint: 'settings.field.consolidateEnabled.hint' },
+      { key: 'minSize', sub: 'consolidate', label: 'settings.field.consolidate.minSize.label', type: 'num', hint: 'settings.field.consolidate.minSize.hint' },
+      { key: 'simHigh', sub: 'consolidate', label: 'settings.field.consolidate.simHigh.label', type: 'num', hint: 'settings.field.consolidate.simHigh.hint' },
+      { key: 'simLow', sub: 'consolidate', label: 'settings.field.consolidate.simLow.label', type: 'num', hint: 'settings.field.consolidate.simLow.hint' },
+      { key: 'maxClusters', sub: 'consolidate', label: 'settings.field.consolidate.maxClusters.label', type: 'num', hint: 'settings.field.consolidate.maxClusters.hint' },
+    ],
+  },
+  {
     title: 'settings.group.delegate',
     fields: [
       { key: 'model', sub: 'delegate', label: 'settings.field.delegateModel.label', type: 'str', hint: 'settings.field.delegateModel.hint', placeholder: 'settings.field.delegateModel.placeholder' },

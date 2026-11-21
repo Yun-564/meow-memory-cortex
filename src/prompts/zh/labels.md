@@ -22,6 +22,12 @@
 - dream.round.atomic: 原子记忆条目
 - dream.round.topic: topic记忆条目
 - dream.round.project-summary: 项目总结
+- dream.round.consolidate: 归纳巩固
+- dream.round.verify: 归纳验证
+- dream.cluster.header: 候选簇 {n}
+- dream.cluster.typical: 典型事例：
+- dream.cluster.delta: 特殊点：
+- dream.cluster.near: 近邻（共享特征、不并入）：
 - dream.listHeader: 【本组记忆】：
 - dream.groupHeader: 【project：{name}】
 - dream.groupUnlabeled: 无项目 - 全局信息，或缺少项目标签

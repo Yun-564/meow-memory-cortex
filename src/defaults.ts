@@ -69,6 +69,15 @@ export const CONFIG_DEFAULTS = {
     rrfK: 60,
     minSim: 0.2,
   },
+  /** P2 自动归纳巩固：simHigh=并入簇最小相似度、simLow=近邻提示最小相似度、
+   *  minSize=最小簇规模（出现频率门槛）、maxClusters=一次 dream 最多提案簇数。 */
+  consolidate: {
+    enabled: true,
+    simHigh: 0.4,
+    simLow: 0.2,
+    minSize: 3,
+    maxClusters: 3,
+  },
   /** 隐私倾向（默认关=记忆如实记录）：开启后 memory_remember / memory_update 的
    *  工具描述追加「不记录敏感信息」红线句（prompt 级约束，非写入闸门）。 */
   privacy: { enabled: false },

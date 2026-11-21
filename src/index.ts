@@ -48,10 +48,12 @@ import {
   registerLiveAgent,
   scheduleDream,
   sendMemoryTurn,
+  setConsolidateGetter,
   setMemoryTurnEnqueuedHook,
   shortSessionId,
   type DreamConfig,
 } from './dream.js'
+import { CONSOLIDATE_DEFAULTS, type ConsolidateConfig } from './cluster.js'
 import { buildHitInjection, buildInjection, buildReinjection, clearReinjectPending, isReinjectPending, markAccessed, markReinjectPending, markSearched, readProjectQueried, readSeen, readInjected, releaseSeen } from './inject.js'
 import { migrateLegacy } from './migrate.js'
 import { buildReflectMessage, consecutiveToolSteps, PLUGIN_SOURCE, REFLECT_MARKER, scanTurn } from './reflect.js'
@@ -320,6 +322,20 @@ const config = z.object({
       minSim: z.number().min(0).max(1).default(0.2),
     })
     .default({}),
+  /** P2 自动归纳巩固（聚类双阈值+频率门槛+外置大脑验证轮）。注册期消费，改动需重载。 */
+  consolidate: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** 并入簇的最小相似度（双阈值上界）。 */
+      simHigh: z.number().min(0).max(1).default(0.4),
+      /** 近邻提示的最小相似度（双阈值下界）。 */
+      simLow: z.number().min(0).max(1).default(0.2),
+      /** 最小簇规模（出现频率门槛：≥N 才提案归纳）。 */
+      minSize: z.number().min(2).max(50).default(3),
+      /** 一次 dream 最多提案的簇数。 */
+      maxClusters: z.number().min(1).max(20).default(3),
+    })
+    .default({}),
   /** 整理任务的模型（可选换模型）。反思/梦境永远在主窗口执行（steer）——配置了
    *  model 时仅在这两类轮的请求上经 agent/request waterfall 覆盖 provider/model，
    *  轮次结束自动换回主模型；不再提供"独立执行"开关（v0.24 移除）。 */
@@ -458,6 +474,14 @@ export function validateConfigUserLayer(value: unknown): void {
       if (smv[k] !== undefined && typeof smv[k] !== 'number') throw new Error(`semantic.${k} 必须是数字`)
     }
   }
+  if (v.consolidate !== undefined) {
+    if (v.consolidate === null || typeof v.consolidate !== 'object' || Array.isArray(v.consolidate)) throw new Error('consolidate 必须是对象')
+    const csv = v.consolidate as Record<string, unknown>
+    if (csv.enabled !== undefined && typeof csv.enabled !== 'boolean') throw new Error('consolidate.enabled 必须是布尔值')
+    for (const k of ['simHigh', 'simLow', 'minSize', 'maxClusters'] as const) {
+      if (csv[k] !== undefined && typeof csv[k] !== 'number') throw new Error(`consolidate.${k} 必须是数字`)
+    }
+  }
 }
 
 /** Read a legacy config object or the current Host's root volatile reference. */
@@ -479,7 +503,7 @@ export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> |
   if (user === undefined || user === null || typeof user !== 'object') return patch
   const base = (typeof patch === 'object' && patch !== null ? { ...(patch as Record<string, unknown>) } : {}) as Record<string, unknown>
   for (const [key, value] of Object.entries(user)) {
-    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic') {
+    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate') {
       // 子对象浅合并：用户只改一个子字段不丢 patch 里的其余键
       const pv = (base[key] ?? {}) as Record<string, unknown>
       const uv = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
@@ -513,6 +537,8 @@ interface ResolvedConfig {
   decay: DecayConfig
   /** P1 语义联想：注册期消费（检索融合 + 每消息联想命中）。 */
   semantic: SemanticConfig
+  /** P2 自动归纳：注册期消费（dream 归纳/验证轮）。 */
+  consolidate: ConsolidateConfig
   /** 隐私倾向：注册期消费（工具描述拼接）。 */
   privacy: { enabled: boolean }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
@@ -527,6 +553,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const pv = (c.privacy ?? {}) as { enabled?: boolean }
   const dc = (c.decay ?? {}) as Partial<DecayConfig>
   const sm = (c.semantic ?? {}) as Partial<SemanticConfig>
+  const cs = (c.consolidate ?? {}) as Partial<ConsolidateConfig>
   return {
     enabled: c.enabled ?? true,
     projectDir: c.projectDir ?? '.dsh-meow',
@@ -580,6 +607,13 @@ function resolveConfig(config: unknown): ResolvedConfig {
       topK: typeof sm.topK === 'number' && Number.isFinite(sm.topK) && sm.topK >= 0 ? Math.round(sm.topK) : SEMANTIC_DEFAULTS.topK,
       rrfK: typeof sm.rrfK === 'number' && Number.isFinite(sm.rrfK) && sm.rrfK > 0 ? sm.rrfK : SEMANTIC_DEFAULTS.rrfK,
       minSim: typeof sm.minSim === 'number' && Number.isFinite(sm.minSim) && sm.minSim >= 0 ? sm.minSim : SEMANTIC_DEFAULTS.minSim,
+    },
+    consolidate: {
+      enabled: cs.enabled ?? CONSOLIDATE_DEFAULTS.enabled,
+      simHigh: typeof cs.simHigh === 'number' && Number.isFinite(cs.simHigh) && cs.simHigh >= 0 ? cs.simHigh : CONSOLIDATE_DEFAULTS.simHigh,
+      simLow: typeof cs.simLow === 'number' && Number.isFinite(cs.simLow) && cs.simLow >= 0 ? cs.simLow : CONSOLIDATE_DEFAULTS.simLow,
+      minSize: typeof cs.minSize === 'number' && Number.isFinite(cs.minSize) && cs.minSize >= 2 ? Math.round(cs.minSize) : CONSOLIDATE_DEFAULTS.minSize,
+      maxClusters: typeof cs.maxClusters === 'number' && Number.isFinite(cs.maxClusters) && cs.maxClusters >= 1 ? Math.round(cs.maxClusters) : CONSOLIDATE_DEFAULTS.maxClusters,
     },
     privacy: {
       enabled: pv.enabled ?? false,
@@ -1290,6 +1324,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   const readLiveConfig = liveConfigReader(config, () => settingsGet?.() as Record<string, unknown> | undefined, SETTINGS_SOURCE_WAIT_MS)
   const resolved = applyLiveConfig(resolveConfig(merged), readLiveConfig)
   resolvedView = resolved
+  setConsolidateGetter(() => resolved.consolidate) // P2 归纳配置活读取（dream 各入口共用）
   if (sourceWaitArmed && settingsGet === undefined) {
     ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
   }
@@ -2436,6 +2471,7 @@ export { buildReflectMessage, consecutiveToolSteps, scanTurn } from './reflect.j
 export { tokenize, stemEn, search, findSimilar, topicDrift, recencyWeight } from './bm25.js'
 export { DECAY_DEFAULTS, activationFactor, decayWeight, boostWeight, shouldArchive, tierOf, tauOf } from './decay.js'
 export { SEMANTIC_DEFAULTS, embed, embedRow, cosine, rrf } from './vector.js'
+export { CONSOLIDATE_DEFAULTS, clusterCandidates, type ConsolidateConfig, type Cluster } from './cluster.js'
 export { fillTemplate, keyedValue, resolveSlotText, setPromptLang, getPromptLang, DEFAULT_LANG, SLOTS } from './prompt-loader.js'
 export { DEFAULT_HOME_DIR, activeHomeDir, setActiveHomeDir, dshHomeDir, pluginRootDir, homeDirPresets, resolveHomeDir, switchHomeDir, type HomeDirSwitch } from './home-dir.js'
 export { setMemoryToolGate, registerMemoryTools } from './tools.js'

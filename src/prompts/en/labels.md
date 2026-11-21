@@ -22,6 +22,12 @@
 - dream.round.atomic: atomic memory entries
 - dream.round.topic: topic memory entries
 - dream.round.project-summary: project summary
+- dream.round.consolidate: consolidation
+- dream.round.verify: verification
+- dream.cluster.header: Cluster {n}
+- dream.cluster.typical: Typical exemplar:
+- dream.cluster.delta: Exceptions:
+- dream.cluster.near: Neighbors (shared traits, not merged):
 - dream.listHeader: [Entries in this group]:
 - dream.groupHeader: [project: {name}]
 - dream.groupUnlabeled: no project - global information, or missing a project label

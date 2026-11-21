@@ -17,6 +17,7 @@ import { fillTemplate, keyedValue } from './prompt-loader.js'
 import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './home-dir.js'
 import { REFLECT_MARKER } from './reflect.js'
 import { DREAM_MARKER } from './dream.js'
+import { cosine, embed, rrf } from './vector.js'
 
 /** tools.md 键值取用（prompt 文案外置 v0.19.0）：缺键时 keyedValue throw。 */
 const T = (key: string): string => keyedValue('tools', key)
@@ -486,7 +487,7 @@ function rememberTool(dir: string, privacy: boolean): ToolDefinition {
   }
 }
 
-function searchTool(dir: string, decay?: import('./decay.js').DecayConfig): ToolDefinition {
+function searchTool(dir: string, decay?: import('./decay.js').DecayConfig, semantic?: import('./vector.js').SemanticConfig): ToolDefinition {
   return {
     name: 'memory_search',
     description: T('memory_search.description'),
@@ -624,7 +625,25 @@ function searchTool(dir: string, decay?: import('./decay.js').DecayConfig): Tool
       // 全量排名（分高到低）后分段选取（用户拍板 2026-08-19）：
       //   前 5 条无脑取（不排除任何记忆，含已见/本 session 建立的）；
       //   第 6 名起逐个往下，绕开已见（injected+searched）的记忆补足，保证新信息。
-      const ranked = search(query, docs, { k: docs.length, explain, decay })
+      let ranked = search(query, docs, { k: docs.length, explain, decay })
+      // P1 RRF 混合：BM25×衰减 排名与向量余弦排名融合——联想补召回，
+      // 关键词打不中但词面结构相近的记忆也能进榜。失败回退纯关键词排名。
+      if (semantic?.enabled && ranked.length > 1) {
+        try {
+          const qvec = embed(query)
+          const vmap = db.vecMap()
+          const sims: Array<{ id: string; sim: number }> = []
+          for (const d of docs) {
+            const v = vmap.get(d.id)
+            if (!v) continue
+            const sim = cosine(qvec, v)
+            if (sim > 0) sims.push({ id: d.id, sim })
+          }
+          sims.sort((a, b) => b.sim - a.sim)
+          const fused = rrf(ranked.map((h) => h.id), sims.map((s) => s.id), semantic.rrfK)
+          ranked = [...ranked].sort((a, b) => (fused.get(b.id) ?? 0) - (fused.get(a.id) ?? 0))
+        } catch { /* 融合失败回退纯关键词排名 */ }
+      }
       const blindCount = Math.min(5, k)
       const blind = ranked.slice(0, blindCount)
       const fresh: RankedHit[] = []
@@ -1073,11 +1092,11 @@ function homeTool(): ToolDefinition {
 export function registerMemoryTools(
   register: (t: ToolDefinition) => void,
   dir = '.dsh-meow',
-  opts: { privacy?: boolean; decay?: import('./decay.js').DecayConfig } = {},
+  opts: { privacy?: boolean; decay?: import('./decay.js').DecayConfig; semantic?: import('./vector.js').SemanticConfig } = {},
 ): void {
   // 门控判定器经 setMemoryToolGate 注入（apply 期设置；工具工厂签名保持不变）。
   register(rememberTool(dir, opts.privacy === true))
-  register(searchTool(dir, opts.decay))
+  register(searchTool(dir, opts.decay, opts.semantic))
   register(findSimilarTool(dir))
   register(readTool(dir))
   register(updateTool(dir, opts.privacy === true))

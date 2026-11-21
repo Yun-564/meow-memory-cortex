@@ -20,6 +20,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { shouldArchive, type DecayConfig } from './decay.js'
 import { fillTemplate, getPromptLang, keyedValue } from './prompt-loader.js'
 import { registerCreatedWorkspace } from './trust.js'
+import { embedRow, type Vec } from './vector.js'
 
 export type Level = 'soul' | 'user' | 'project' | 'fact' | 'lesson' | 'topic' | 'rules'
 export type Status = 'active' | 'archived' | 'stale'
@@ -285,6 +286,12 @@ export class MemoryDb {
       skip_inject INTEGER NOT NULL DEFAULT 0,
       skip_write INTEGER NOT NULL DEFAULT 0
     )`)
+    // P1 语义联想：向量表（id 全局唯一跨层；vec=JSON 词频向量）。写入/内容改动时重算。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS vec (
+      id TEXT PRIMARY KEY,
+      vec TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`)
     this.upgrade()
   }
 
@@ -415,6 +422,7 @@ export class MemoryDb {
         ...(full.level === 'lesson' ? [full.corrected] : []),
         ...(full.level === 'topic' ? [full.goal, full.project] : []),
       )
+    this.upsertVec(full.id, embedRow(full)) // P1：写入即算向量
     return full
   }
   /** 跨表定位（UUID 全局唯一，扫描全部表）。id 支持 8 位前缀匹配
@@ -480,7 +488,19 @@ export class MemoryDb {
       targetId = matches[0].id
     }
     const res = this.p(`UPDATE ${level} SET ${sets.join(', ')} WHERE id = ?`).run(...args, targetId)
-    return res.changes > 0
+    if (res.changes > 0) {
+      // P1：内容/标题/关键词改动 → 重算向量（其余字段更新不影响向量）。
+      if (patch.content !== undefined || patch.title !== undefined || patch.keywords !== undefined) {
+        try {
+          const r = this.p(`SELECT * FROM ${level} WHERE id = ?`).get(targetId) as Record<string, unknown> | undefined
+          if (r) this.upsertVec(targetId, embedRow(this.fromRow(level, r)))
+        } catch {
+          /* 向量重算失败不阻塞记忆更新 */
+        }
+      }
+      return true
+    }
+    return false
   }
 
   list(level: Level, opts: { status?: Status; project?: string } = {}): MemoryRow[] {
@@ -522,6 +542,48 @@ export class MemoryDb {
       Date.now(),
       id,
     )
+  }
+
+  // ── P1 语义联想：向量存取（vec 表，id 全局唯一） ─────────────────────────
+
+  /** 写入/覆盖一条向量（写入记忆与内容改动时调用）。 */
+  upsertVec(id: string, vec: Vec): void {
+    this.p(`INSERT INTO vec (id, vec, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET vec = excluded.vec, updated_at = excluded.updated_at`).run(
+      id,
+      JSON.stringify(vec),
+      Date.now(),
+    )
+  }
+
+  /** 读单条向量；无记录返回 undefined。 */
+  vecOf(id: string): Vec | undefined {
+    const r = this.p(`SELECT vec FROM vec WHERE id = ?`).get(id) as { vec: string } | undefined
+    if (!r) return undefined
+    try {
+      return JSON.parse(r.vec) as Vec
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 全量向量（检索融合用；几千条规模 JSON 解析 <10ms）。 */
+  allVecs(): Array<{ id: string; vec: Vec }> {
+    const rows = this.p(`SELECT id, vec FROM vec`).all() as Array<{ id: string; vec: string }>
+    const out: Array<{ id: string; vec: Vec }> = []
+    for (const r of rows) {
+      try {
+        out.push({ id: r.id, vec: JSON.parse(r.vec) as Vec })
+      } catch {
+        /* 坏行跳过 */
+      }
+    }
+    return out
+  }
+
+  /** 全量向量 map（id → Vec），供检索热路径一次取用。 */
+  vecMap(): Map<string, Vec> {
+    return new Map(this.allVecs().map((e) => [e.id, e.vec]))
   }
 
   /** P0 渐变遗忘：衰减扫描——激活度衰减权重跌破阈值的 active 条目自动归档。

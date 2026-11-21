@@ -122,6 +122,14 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    title: 'settings.group.semantic',
+    fields: [
+      { key: 'enabled', sub: 'semantic', label: 'settings.field.semanticEnabled.label', type: 'bool', hint: 'settings.field.semanticEnabled.hint' },
+      { key: 'topK', sub: 'semantic', label: 'settings.field.semantic.topK.label', type: 'num', hint: 'settings.field.semantic.topK.hint' },
+      { key: 'minSim', sub: 'semantic', label: 'settings.field.semantic.minSim.label', type: 'num', hint: 'settings.field.semantic.minSim.hint' },
+    ],
+  },
+  {
     title: 'settings.group.delegate',
     fields: [
       { key: 'model', sub: 'delegate', label: 'settings.field.delegateModel.label', type: 'str', hint: 'settings.field.delegateModel.hint', placeholder: 'settings.field.delegateModel.placeholder' },

@@ -61,6 +61,14 @@ export const CONFIG_DEFAULTS = {
     boostCap: 5,
     archiveThreshold: 0.05,
   },
+  /** P1 语义联想检索（零依赖 tf 向量+余弦+RRF 融合）：topK=每消息联想命中追加
+   *  条数上限（注入预算）；rrfK=RRF 常数；minSim=联想命中最小余弦阈值（防噪音）。 */
+  semantic: {
+    enabled: true,
+    topK: 1,
+    rrfK: 60,
+    minSim: 0.2,
+  },
   /** 隐私倾向（默认关=记忆如实记录）：开启后 memory_remember / memory_update 的
    *  工具描述追加「不记录敏感信息」红线句（prompt 级约束，非写入闸门）。 */
   privacy: { enabled: false },

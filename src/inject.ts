@@ -15,6 +15,8 @@ import type { Doc } from './bm25.js'
 import { keywordHitScore, search, tokenize } from './bm25.js'
 import { isGlobalProject, isGlobalScope, memoryDbPath, projectCovers, projectLabel, projectList, relativeTime, PROJECT_SUBCATEGORIES, type MemoryDb, type MemoryRow, type ProjectSubcategory } from './db.js'
 import type { DecayConfig } from './decay.js'
+import type { SemanticConfig } from './vector.js'
+import { cosine, embed } from './vector.js'
 import { fillTemplate, keyedValue } from './prompt-loader.js'
 
 export interface InjectOptions {
@@ -26,6 +28,8 @@ export interface InjectOptions {
   profileMax: number
   /** P0 渐变遗忘配置（缺省=旧分桶权重，兼容路径）。 */
   decay?: DecayConfig
+  /** P1 语义联想配置（缺省=关闭联想命中，兼容路径）。 */
+  semantic?: SemanticConfig
 }
 
 const DEFAULT_OPTS: InjectOptions = { hitTopK: 2, titleMax: 40, profileMax: 0 }
@@ -595,11 +599,33 @@ function hitQuery(
   const byId = new Map(hitRows.map((r) => [r.id, r]))
   // 展示/注入用原文 content（docs 的 content 只是 keywords 匹配面，不能当正文）。
   // 已注入的进入本函数前就排掉了（#67），这里不再二次过滤。
-  return hits
-    .map((h) => {
-      const row = byId.get(h.id)
-      return { id: h.id, level: h.level, content: row?.content ?? h.content, project: row?.project ?? null, updated_at: row?.updated_at ?? null }
-    })
+  // P1 联想命中：向量余弦召回关键词没打中的记忆（预算 topK + 阈值 minSim 防噪音）。
+  const out = hits.map((h) => {
+    const row = byId.get(h.id)
+    return { id: h.id, level: h.level, content: row?.content ?? h.content, project: row?.project ?? null, updated_at: row?.updated_at ?? null }
+  })
+  if (o.semantic?.enabled && o.semantic.topK > 0 && hitRows.length > out.length) {
+    try {
+      const qvec = embed(query)
+      const vmap = db.vecMap()
+      const candidates: Array<{ id: string; level: string; content: string; project: string | null; updated_at: number | null; sim: number }> = []
+      for (const r of hitRows) {
+        if (hits.some((h) => h.id === r.id)) continue
+        const v = vmap.get(r.id)
+        if (!v) continue
+        const sim = cosine(qvec, v)
+        if (sim < o.semantic.minSim) continue
+        candidates.push({ id: r.id, level: r.level, content: r.content, project: r.project, updated_at: r.updated_at, sim })
+      }
+      candidates.sort((a, b) => b.sim - a.sim)
+      for (const c of candidates.slice(0, o.semantic.topK)) {
+        out.push({ id: c.id, level: c.level, content: c.content, project: c.project, updated_at: c.updated_at })
+      }
+    } catch {
+      /* 联想召回失败不影响关键词命中链路 */
+    }
+  }
+  return out
 }
 
 /**

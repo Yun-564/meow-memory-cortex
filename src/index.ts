@@ -28,6 +28,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { backupMemoryDb, closeAllDbs, getDb, memoryDbPath } from './db.js'
 import { DECAY_DEFAULTS, type DecayConfig } from './decay.js'
+import { SEMANTIC_DEFAULTS, type SemanticConfig } from './vector.js'
 import { parseModelSpec, REFLECT_DELEGATE_MARKER, REFLECT_DONE_DELEGATE_MARKER, DREAM_DELEGATE_MARKER, type AgentOptionsSpec } from './delegate.js'
 import { CONFIG_DEFAULTS } from './defaults.js'
 import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './home-dir.js'
@@ -307,6 +308,18 @@ const config = z.object({
       archiveThreshold: z.number().min(0).max(1).default(0.05),
     })
     .default({}),
+  /** P1 语义联想检索（零依赖 tf 向量 + 余弦 + RRF 融合）。注册期消费，改动需重载。 */
+  semantic: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** 每消息联想命中追加条数上限（注入预算，防噪音）。 */
+      topK: z.number().min(0).max(10).default(1),
+      /** RRF 融合常数。 */
+      rrfK: z.number().min(1).max(1000).default(60),
+      /** 联想命中最小余弦阈值。 */
+      minSim: z.number().min(0).max(1).default(0.2),
+    })
+    .default({}),
   /** 整理任务的模型（可选换模型）。反思/梦境永远在主窗口执行（steer）——配置了
    *  model 时仅在这两类轮的请求上经 agent/request waterfall 覆盖 provider/model，
    *  轮次结束自动换回主模型；不再提供"独立执行"开关（v0.24 移除）。 */
@@ -437,6 +450,14 @@ export function validateConfigUserLayer(value: unknown): void {
       if (dcv[k] !== undefined && typeof dcv[k] !== 'number') throw new Error(`decay.${k} 必须是数字`)
     }
   }
+  if (v.semantic !== undefined) {
+    if (v.semantic === null || typeof v.semantic !== 'object' || Array.isArray(v.semantic)) throw new Error('semantic 必须是对象')
+    const smv = v.semantic as Record<string, unknown>
+    if (smv.enabled !== undefined && typeof smv.enabled !== 'boolean') throw new Error('semantic.enabled 必须是布尔值')
+    for (const k of ['topK', 'rrfK', 'minSim'] as const) {
+      if (smv[k] !== undefined && typeof smv[k] !== 'number') throw new Error(`semantic.${k} 必须是数字`)
+    }
+  }
 }
 
 /** Read a legacy config object or the current Host's root volatile reference. */
@@ -458,7 +479,7 @@ export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> |
   if (user === undefined || user === null || typeof user !== 'object') return patch
   const base = (typeof patch === 'object' && patch !== null ? { ...(patch as Record<string, unknown>) } : {}) as Record<string, unknown>
   for (const [key, value] of Object.entries(user)) {
-    if (key === 'dream' || key === 'delegate' || key === 'decay') {
+    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic') {
       // 子对象浅合并：用户只改一个子字段不丢 patch 里的其余键
       const pv = (base[key] ?? {}) as Record<string, unknown>
       const uv = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
@@ -490,6 +511,8 @@ interface ResolvedConfig {
   backup: { enabled: boolean }
   /** P0 渐变遗忘：注册期消费（检索打分 + turn-stopping 归档扫描）。 */
   decay: DecayConfig
+  /** P1 语义联想：注册期消费（检索融合 + 每消息联想命中）。 */
+  semantic: SemanticConfig
   /** 隐私倾向：注册期消费（工具描述拼接）。 */
   privacy: { enabled: boolean }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
@@ -503,6 +526,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const bk = (c.backup ?? {}) as { enabled?: boolean }
   const pv = (c.privacy ?? {}) as { enabled?: boolean }
   const dc = (c.decay ?? {}) as Partial<DecayConfig>
+  const sm = (c.semantic ?? {}) as Partial<SemanticConfig>
   return {
     enabled: c.enabled ?? true,
     projectDir: c.projectDir ?? '.dsh-meow',
@@ -550,6 +574,12 @@ function resolveConfig(config: unknown): ResolvedConfig {
       boost: typeof dc.boost === 'number' && Number.isFinite(dc.boost) && dc.boost >= 0 ? dc.boost : DECAY_DEFAULTS.boost,
       boostCap: typeof dc.boostCap === 'number' && Number.isFinite(dc.boostCap) && dc.boostCap >= 0 ? Math.round(dc.boostCap) : DECAY_DEFAULTS.boostCap,
       archiveThreshold: typeof dc.archiveThreshold === 'number' && Number.isFinite(dc.archiveThreshold) && dc.archiveThreshold >= 0 ? dc.archiveThreshold : DECAY_DEFAULTS.archiveThreshold,
+    },
+    semantic: {
+      enabled: sm.enabled ?? SEMANTIC_DEFAULTS.enabled,
+      topK: typeof sm.topK === 'number' && Number.isFinite(sm.topK) && sm.topK >= 0 ? Math.round(sm.topK) : SEMANTIC_DEFAULTS.topK,
+      rrfK: typeof sm.rrfK === 'number' && Number.isFinite(sm.rrfK) && sm.rrfK > 0 ? sm.rrfK : SEMANTIC_DEFAULTS.rrfK,
+      minSim: typeof sm.minSim === 'number' && Number.isFinite(sm.minSim) && sm.minSim >= 0 ? sm.minSim : SEMANTIC_DEFAULTS.minSim,
     },
     privacy: {
       enabled: pv.enabled ?? false,
@@ -1341,7 +1371,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   registerMemoryTools((t) => {
     const dispose = ctx.tools.register(t)
     if (typeof dispose === 'function') toolDisposers.push(dispose)
-  }, resolved.projectDir, { privacy: resolved.privacy.enabled, decay: resolved.decay })
+  }, resolved.projectDir, { privacy: resolved.privacy.enabled, decay: resolved.decay, semantic: resolved.semantic })
   // 会话列表"已 dream"小月牙信号（用户拍板 2026-08-19）：dream 开始推 dreaming、
   // 完成推 dreamed、有新活动推 active。
   const broadcast = new DreamStateBroadcast(ctx.logger)
@@ -1620,6 +1650,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         titleMax: resolved.titleMax,
         profileMax: resolved.profileMax,
         decay: resolved.decay,
+        semantic: resolved.semantic,
       }, resolved.projectDir)
       clearReinjectPending(ws, sid, resolved.projectDir)
       if (reinj !== null) {
@@ -1662,6 +1693,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             titleMax: resolved.titleMax,
             profileMax: resolved.profileMax,
             decay: resolved.decay,
+            semantic: resolved.semantic,
           }, resolved.projectDir)
           if (injected) {
             const rewritten = [...decision.messages]
@@ -1727,6 +1759,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           hitTopK: resolved.hitTopK,
           titleMax: resolved.titleMax,
           decay: resolved.decay,
+          semantic: resolved.semantic,
         }, resolved.projectDir)
         try {
           appendFileSync(join(ws, resolved.projectDir, 'dream-debug.log'), `[${new Date().toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? 'null' : 'yes'}\n`)
@@ -2402,6 +2435,7 @@ export { buildHitInjection, buildInjection, buildReinjection, buildProjectSectio
 export { buildReflectMessage, consecutiveToolSteps, scanTurn } from './reflect.js'
 export { tokenize, stemEn, search, findSimilar, topicDrift, recencyWeight } from './bm25.js'
 export { DECAY_DEFAULTS, activationFactor, decayWeight, boostWeight, shouldArchive, tierOf, tauOf } from './decay.js'
+export { SEMANTIC_DEFAULTS, embed, embedRow, cosine, rrf } from './vector.js'
 export { fillTemplate, keyedValue, resolveSlotText, setPromptLang, getPromptLang, DEFAULT_LANG, SLOTS } from './prompt-loader.js'
 export { DEFAULT_HOME_DIR, activeHomeDir, setActiveHomeDir, dshHomeDir, pluginRootDir, homeDirPresets, resolveHomeDir, switchHomeDir, type HomeDirSwitch } from './home-dir.js'
 export { setMemoryToolGate, registerMemoryTools } from './tools.js'

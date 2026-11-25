@@ -78,6 +78,13 @@ export const CONFIG_DEFAULTS = {
     minSize: 3,
     maxClusters: 3,
   },
+  /** P3 再巩固带追溯：consolidateAt=candidate 转 active 的复现次数；
+   *  maxActive=单条目生效改动点上限。原记忆永不改写，改动点追加式叠加。 */
+  changepoint: {
+    enabled: true,
+    consolidateAt: 3,
+    maxActive: 5,
+  },
   /** 隐私倾向（默认关=记忆如实记录）：开启后 memory_remember / memory_update 的
    *  工具描述追加「不记录敏感信息」红线句（prompt 级约束，非写入闸门）。 */
   privacy: { enabled: false },

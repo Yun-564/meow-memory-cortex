@@ -76,3 +76,16 @@
 ### privacy
 
 - privacy.line: Privacy rule: content/keywords/goal must not contain raw secrets (API keys, tokens, passwords); when a memory would contain one, omit that part and keep the rest of the memory as usual.
+
+### memory_changepoint
+
+- memory_changepoint.description: Manage "change points" (reconsolidation with traceability) for memories. When a memory conflicts with newer facts, do NOT rewrite the original via memory_update — create a component-level change point with this tool: the original stays untouched, the change point is appended on top, fully auditable and rollbackable. Trigger (prediction-error gate): create only when a retrieved memory genuinely conflicts with the current new information; no conflict, no action. Self-check four rules (external brain) before creating: ①component-level — change only the conflicting component, new_value contains only that part; ②sourced — source states the basis of the conflict; ③consistency — no new conflict with other entries in the store; ④one rewrite allowed, give up (reject) after two failed attempts. Routing (latent-cause theory): same-cause conflict → create a change point here; different-cause conflict → create a new entry with memory_remember. A change point needs N reappearances (default 3) to auto-activate; approve activates manually; reject rolls back (the original memory stays intact). Red-line memories with importance≥4 must not carry change points.
+- memory_changepoint.param.action: Action: create = create a candidate change point; approve = activate manually; reject = roll back (superseded, original untouched); list = list change points.
+- memory_changepoint.param.target_id: Target memory entry id (for create; full or 12-char prefix).
+- memory_changepoint.param.level: Target entry level (for create, e.g. fact/lesson/topic/rules/project).
+- memory_changepoint.param.component: Conflicting component (for create: which field or sentence conflicts).
+- memory_changepoint.param.old_value: Old value (for create: the fragment in the original memory; may be empty).
+- memory_changepoint.param.new_value: New value (for create: the correct content supported by the conflict; only the conflicting part).
+- memory_changepoint.param.source: Source of the conflict (for create: which conversation or new fact).
+- memory_changepoint.param.id: Change point id (for approve/reject; full id).
+- memory_changepoint.param.status: Filter by status (for list: candidate/active/superseded; omit = all).

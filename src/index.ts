@@ -54,6 +54,7 @@ import {
   type DreamConfig,
 } from './dream.js'
 import { CONSOLIDATE_DEFAULTS, type ConsolidateConfig } from './cluster.js'
+import { CHANGEPOINT_DEFAULTS, setChangePointGetter, type ChangePointConfig } from './changepoint.js'
 import { buildHitInjection, buildInjection, buildReinjection, clearReinjectPending, isReinjectPending, markAccessed, markReinjectPending, markSearched, readProjectQueried, readSeen, readInjected, releaseSeen } from './inject.js'
 import { migrateLegacy } from './migrate.js'
 import { buildReflectMessage, consecutiveToolSteps, PLUGIN_SOURCE, REFLECT_MARKER, scanTurn } from './reflect.js'
@@ -336,6 +337,16 @@ const config = z.object({
       maxClusters: z.number().min(1).max(20).default(3),
     })
     .default({}),
+  /** P3 再巩固带追溯（组件级改动点：原记忆不改写、复现 N 次固化、失效即回滚）。 */
+  changepoint: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** candidate 转 active 的复现次数（预测误差需重复才压过旧迹）。 */
+      consolidateAt: z.number().min(1).max(50).default(3),
+      /** 单条目 active 改动点上限（防漂移冗余）。 */
+      maxActive: z.number().min(1).max(50).default(5),
+    })
+    .default({}),
   /** 整理任务的模型（可选换模型）。反思/梦境永远在主窗口执行（steer）——配置了
    *  model 时仅在这两类轮的请求上经 agent/request waterfall 覆盖 provider/model，
    *  轮次结束自动换回主模型；不再提供"独立执行"开关（v0.24 移除）。 */
@@ -482,6 +493,14 @@ export function validateConfigUserLayer(value: unknown): void {
       if (csv[k] !== undefined && typeof csv[k] !== 'number') throw new Error(`consolidate.${k} 必须是数字`)
     }
   }
+  if (v.changepoint !== undefined) {
+    if (v.changepoint === null || typeof v.changepoint !== 'object' || Array.isArray(v.changepoint)) throw new Error('changepoint 必须是对象')
+    const cpv = v.changepoint as Record<string, unknown>
+    if (cpv.enabled !== undefined && typeof cpv.enabled !== 'boolean') throw new Error('changepoint.enabled 必须是布尔值')
+    for (const k of ['consolidateAt', 'maxActive'] as const) {
+      if (cpv[k] !== undefined && typeof cpv[k] !== 'number') throw new Error(`changepoint.${k} 必须是数字`)
+    }
+  }
 }
 
 /** Read a legacy config object or the current Host's root volatile reference. */
@@ -503,7 +522,7 @@ export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> |
   if (user === undefined || user === null || typeof user !== 'object') return patch
   const base = (typeof patch === 'object' && patch !== null ? { ...(patch as Record<string, unknown>) } : {}) as Record<string, unknown>
   for (const [key, value] of Object.entries(user)) {
-    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate') {
+    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint') {
       // 子对象浅合并：用户只改一个子字段不丢 patch 里的其余键
       const pv = (base[key] ?? {}) as Record<string, unknown>
       const uv = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
@@ -539,6 +558,8 @@ interface ResolvedConfig {
   semantic: SemanticConfig
   /** P2 自动归纳：注册期消费（dream 归纳/验证轮）。 */
   consolidate: ConsolidateConfig
+  /** P3 再巩固：注册期消费（改动点工具 + 复现推进）。 */
+  changepoint: ChangePointConfig
   /** 隐私倾向：注册期消费（工具描述拼接）。 */
   privacy: { enabled: boolean }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
@@ -554,6 +575,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const dc = (c.decay ?? {}) as Partial<DecayConfig>
   const sm = (c.semantic ?? {}) as Partial<SemanticConfig>
   const cs = (c.consolidate ?? {}) as Partial<ConsolidateConfig>
+  const cp = (c.changepoint ?? {}) as Partial<ChangePointConfig>
   return {
     enabled: c.enabled ?? true,
     projectDir: c.projectDir ?? '.dsh-meow',
@@ -614,6 +636,11 @@ function resolveConfig(config: unknown): ResolvedConfig {
       simLow: typeof cs.simLow === 'number' && Number.isFinite(cs.simLow) && cs.simLow >= 0 ? cs.simLow : CONSOLIDATE_DEFAULTS.simLow,
       minSize: typeof cs.minSize === 'number' && Number.isFinite(cs.minSize) && cs.minSize >= 2 ? Math.round(cs.minSize) : CONSOLIDATE_DEFAULTS.minSize,
       maxClusters: typeof cs.maxClusters === 'number' && Number.isFinite(cs.maxClusters) && cs.maxClusters >= 1 ? Math.round(cs.maxClusters) : CONSOLIDATE_DEFAULTS.maxClusters,
+    },
+    changepoint: {
+      enabled: cp.enabled ?? CHANGEPOINT_DEFAULTS.enabled,
+      consolidateAt: typeof cp.consolidateAt === 'number' && Number.isFinite(cp.consolidateAt) && cp.consolidateAt >= 1 ? Math.round(cp.consolidateAt) : CHANGEPOINT_DEFAULTS.consolidateAt,
+      maxActive: typeof cp.maxActive === 'number' && Number.isFinite(cp.maxActive) && cp.maxActive >= 1 ? Math.round(cp.maxActive) : CHANGEPOINT_DEFAULTS.maxActive,
     },
     privacy: {
       enabled: pv.enabled ?? false,
@@ -1325,6 +1352,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   const resolved = applyLiveConfig(resolveConfig(merged), readLiveConfig)
   resolvedView = resolved
   setConsolidateGetter(() => resolved.consolidate) // P2 归纳配置活读取（dream 各入口共用）
+  setChangePointGetter(() => resolved.changepoint) // P3 再巩固配置活读取（工具与复现推进共用）
   if (sourceWaitArmed && settingsGet === undefined) {
     ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
   }
@@ -2472,6 +2500,7 @@ export { tokenize, stemEn, search, findSimilar, topicDrift, recencyWeight } from
 export { DECAY_DEFAULTS, activationFactor, decayWeight, boostWeight, shouldArchive, tierOf, tauOf } from './decay.js'
 export { SEMANTIC_DEFAULTS, embed, embedRow, cosine, rrf } from './vector.js'
 export { CONSOLIDATE_DEFAULTS, clusterCandidates, type ConsolidateConfig, type Cluster } from './cluster.js'
+export { CHANGEPOINT_DEFAULTS, changePointAllowed, advanceStatus, changePointConfigOf, setChangePointGetter, type ChangePointConfig, type ChangePointStatus, type ChangePoint } from './changepoint.js'
 export { fillTemplate, keyedValue, resolveSlotText, setPromptLang, getPromptLang, DEFAULT_LANG, SLOTS } from './prompt-loader.js'
 export { DEFAULT_HOME_DIR, activeHomeDir, setActiveHomeDir, dshHomeDir, pluginRootDir, homeDirPresets, resolveHomeDir, switchHomeDir, type HomeDirSwitch } from './home-dir.js'
 export { setMemoryToolGate, registerMemoryTools } from './tools.js'

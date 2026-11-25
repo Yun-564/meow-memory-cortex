@@ -76,3 +76,16 @@
 ### privacy
 
 - privacy.line: 隐私红线：content/keywords/goal 不得包含密钥、Token、密码等敏感信息原文；涉及时省略该部分、其余照常记录。
+
+### memory_changepoint
+
+- memory_changepoint.description: 管理记忆的「改动点」（再巩固带追溯）。发现记忆与最新事实冲突时，不要直接 memory_update 改写原文——用本工具创建组件级改动点：原记忆保持原样，改动点追加式叠加，可追溯、可回滚。触发条件（预测误差门控）：只在检索命中的记忆与当前新信息确实冲突时才创建；无冲突不动。创建前自查四查（外置大脑）：①组件级——只改冲突组件，new_value 只写冲突部分；②有来源——source 说明冲突依据；③一致性——不与库中其他记忆产生新冲突；④一次不过可重写一次，两次不过即放弃（reject）。分流（潜在原因理论）：同源冲突→本工具创建改动点；异源冲突→用 memory_remember 新建条目。改动点需复现 N 次（默认 3）才自动转正生效；approve 手动转正；reject 回滚（原记忆毫发无损）。importance≥4 的红线记忆不允许挂改动点。
+- memory_changepoint.param.action: 动作：create=创建候选改动点；approve=手动转正生效；reject=回滚（置 superseded，原记忆不动）；list=列出改动点。
+- memory_changepoint.param.target_id: 目标记忆条目 id（create 用；完整或 12 位前缀）。
+- memory_changepoint.param.level: 目标条目层级（create 用，如 fact/lesson/topic/rules/project）。
+- memory_changepoint.param.component: 冲突组件（create 用：哪个字段/哪句话冲突）。
+- memory_changepoint.param.old_value: 旧值（create 用：原记忆中的内容片段，可为空）。
+- memory_changepoint.param.new_value: 新值（create 用：冲突信息支持的正确内容，只写冲突部分）。
+- memory_changepoint.param.source: 冲突来源（create 用：哪次对话/哪条新事实）。
+- memory_changepoint.param.id: 改动点 id（approve/reject 用，完整 id）。
+- memory_changepoint.param.status: 按状态过滤（list 用：candidate/active/superseded，缺省=全部）。

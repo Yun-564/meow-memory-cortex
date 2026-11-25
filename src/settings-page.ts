@@ -140,6 +140,14 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    title: 'settings.group.changepoint',
+    fields: [
+      { key: 'enabled', sub: 'changepoint', label: 'settings.field.changepointEnabled.label', type: 'bool', hint: 'settings.field.changepointEnabled.hint' },
+      { key: 'consolidateAt', sub: 'changepoint', label: 'settings.field.changepoint.consolidateAt.label', type: 'num', hint: 'settings.field.changepoint.consolidateAt.hint' },
+      { key: 'maxActive', sub: 'changepoint', label: 'settings.field.changepoint.maxActive.label', type: 'num', hint: 'settings.field.changepoint.maxActive.hint' },
+    ],
+  },
+  {
     title: 'settings.group.delegate',
     fields: [
       { key: 'model', sub: 'delegate', label: 'settings.field.delegateModel.label', type: 'str', hint: 'settings.field.delegateModel.hint', placeholder: 'settings.field.delegateModel.placeholder' },

@@ -18,6 +18,7 @@ import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './
 import { REFLECT_MARKER } from './reflect.js'
 import { DREAM_MARKER } from './dream.js'
 import { cosine, embed, rrf } from './vector.js'
+import { changePointConfigOf, type ChangePoint } from './changepoint.js'
 
 /** tools.md 键值取用（prompt 文案外置 v0.19.0）：缺键时 keyedValue throw。 */
 const T = (key: string): string => keyedValue('tools', key)
@@ -668,11 +669,19 @@ function searchTool(dir: string, decay?: import('./decay.js').DecayConfig, seman
         note,
         hits: reordered.map((h) => {
           const row = byId.get(h.id)
+          // P3：生效改动点附在正文后（原记忆不改写，检索结果带最新修正）。
+          let content = contentMax > 0 ? h.content.slice(0, contentMax) : h.content
+          try {
+            const active = db.activeChangePoints(h.id)
+            if (active.length > 0) {
+              content += `\n（已生效改动 ${active.length} 条：${active.map((cp) => `${cp.component}「${cp.old_value}」→「${cp.new_value}」`).join('；')}）`
+            }
+          } catch { /* 改动点读取失败不影响检索结果 */ }
           return {
             id: h.id,
             level: h.level,
             title: h.title ?? '',
-            content: contentMax > 0 ? h.content.slice(0, contentMax) : h.content,
+            content,
             keywords: row?.keywords ?? [],
             project: row?.project ?? '',
             score: Math.round(h.score * 100) / 100,
@@ -1089,6 +1098,105 @@ function homeTool(): ToolDefinition {
   }
 }
 
+function changePointTool(dir: string): ToolDefinition {
+  return {
+    name: 'memory_changepoint',
+    description: T('memory_changepoint.description'),
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: { type: 'string', description: T('memory_changepoint.param.action'), enum: ['create', 'approve', 'reject', 'list'] },
+        target_id: { type: 'string', description: T('memory_changepoint.param.target_id') },
+        level: { type: 'string', description: T('memory_changepoint.param.level') },
+        component: { type: 'string', description: T('memory_changepoint.param.component') },
+        old_value: { type: 'string', description: T('memory_changepoint.param.old_value') },
+        new_value: { type: 'string', description: T('memory_changepoint.param.new_value') },
+        source: { type: 'string', description: T('memory_changepoint.param.source') },
+        id: { type: 'string', description: T('memory_changepoint.param.id') },
+        status: { type: 'string', description: T('memory_changepoint.param.status'), enum: ['candidate', 'active', 'superseded'] },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['ok', 'note'],
+        properties: {
+          ok: { type: 'boolean' },
+          note: { type: 'string' },
+          points: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'target_id', 'status'],
+              properties: {
+                id: { type: 'string' },
+                target_id: { type: 'string' },
+                level: { type: 'string' },
+                component: { type: 'string' },
+                old_value: { type: 'string' },
+                new_value: { type: 'string' },
+                source: { type: 'string' },
+                status: { type: 'string' },
+                repeat_count: { type: 'number' },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => {
+        const v = value as { ok?: boolean; note?: string; points?: Array<Record<string, unknown>> }
+        return [{
+          type: 'text' as const,
+          text: `${v.ok === true ? '✅' : '⚠️'} ${String(v.note ?? '')}${(v.points ?? []).map((p) => `\n- [${String(p.status)}] ${String(p.id).slice(0, 12)} → ${String(p.target_id).slice(0, 12)}：${String(p.component)} 「${String(p.old_value)}」→「${String(p.new_value)}」（复现 ${Number(p.repeat_count ?? 0)} 次）`).join('')}`,
+        }]
+      },
+    },
+    async execute(args: unknown, exec: ToolRunContext) {
+      refuseOrThrow('write', exec)
+      const parsed = args as { action?: unknown; target_id?: unknown; level?: unknown; component?: unknown; old_value?: unknown; new_value?: unknown; source?: unknown; id?: unknown; status?: unknown }
+      const action = typeof parsed.action === 'string' ? parsed.action.trim() : ''
+      if (!action) throw new Error('memory_changepoint: action 不能为空')
+      const workspace = workspaceOf(exec)
+      if (!workspace) throw new Error('memory_changepoint: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+      const db = getDb(workspace, dir)
+      const cfg = changePointConfigOf()
+      if (action === 'list') {
+        const status = typeof parsed.status === 'string' && ['candidate', 'active', 'superseded'].includes(parsed.status.trim()) ? parsed.status.trim() as ChangePoint['status'] : undefined
+        const points = db.listChangePoints(undefined, status)
+        return { ok: true, note: `改动点共 ${points.length} 条${status ? `（${status}）` : ''}`, points: points.map((p) => ({ ...p, target_id: p.target_id, old_value: p.old_value, new_value: p.new_value })) }
+      }
+      if (action === 'approve' || action === 'reject') {
+        const id = typeof parsed.id === 'string' ? parsed.id.trim() : ''
+        if (!id) throw new Error('memory_changepoint: approve/reject 需要 id（改动点完整 id）')
+        const ok = action === 'approve' ? db.approveChangePoint(id) : db.supersedeChangePoint(id)
+        if (!ok) throw new Error(`memory_changepoint: 未找到改动点 ${id.slice(0, 12)}`)
+        return { ok: true, note: action === 'approve' ? '改动点已转正生效（active）' : '改动点已回滚（superseded），原记忆保持原样' }
+      }
+      // create：预测误差门控后由模型创建组件级改动点
+      const targetId = typeof parsed.target_id === 'string' ? parsed.target_id.trim() : ''
+      const level = typeof parsed.level === 'string' ? parsed.level.trim() : ''
+      const component = typeof parsed.component === 'string' ? parsed.component.trim() : ''
+      const oldValue = typeof parsed.old_value === 'string' ? parsed.old_value.trim() : ''
+      const newValue = typeof parsed.new_value === 'string' ? parsed.new_value.trim() : ''
+      const source = typeof parsed.source === 'string' ? parsed.source.trim() : ''
+      if (!targetId || !level || !component || !newValue) throw new Error('memory_changepoint: create 需要 target_id/level/component/new_value')
+      const found = db.findById(targetId)
+      if (!found) throw new Error(`memory_changepoint: 未找到记忆 ${targetId.slice(0, 12)}`)
+      if (!cfg.enabled) throw new Error('memory_changepoint: 再巩固功能已关闭（设置页 changepoint.enabled）')
+      const res = db.createChangePoint(
+        { targetId: found.row.id, level, component, oldValue, newValue, source },
+        { targetImportance: found.row.importance, maxActive: cfg.maxActive },
+      )
+      if (!res.ok) return { ok: false, note: res.reason }
+      return { ok: true, note: `改动点已创建（candidate）——原记忆未改写；复现 ${cfg.consolidateAt} 次后自动生效`, points: [res.cp] }
+    },
+  }
+}
+
 export function registerMemoryTools(
   register: (t: ToolDefinition) => void,
   dir = '.dsh-meow',
@@ -1102,4 +1210,5 @@ export function registerMemoryTools(
   register(updateTool(dir, opts.privacy === true))
   register(projectTool(dir))
   register(homeTool())
+  register(changePointTool(dir))
 }

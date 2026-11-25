@@ -76,3 +76,16 @@
 ### privacy
 
 - privacy.line: Regra de privacidade: content/keywords/goal não devem conter segredos literais (chaves de API, tokens, senhas); quando uma memória os contiver, omita essa parte e mantenha o restante da memória como de costume.
+
+### memory_changepoint
+
+- memory_changepoint.description: Gerencia "pontos de mudança" (reconsolidação com rastreabilidade) das memórias. Quando uma memória conflitar com fatos mais novos, NÃO reescreva a original via memory_update — crie um ponto de mudança em nível de componente com esta ferramenta: a original permanece intacta, o ponto de mudança é anexado por cima, totalmente auditável e reversível. Gatilho (porta de erro de predição): crie apenas quando uma memória recuperada realmente conflitar com a informação nova; sem conflito, sem ação. Quatro auto-checagens (cérebro externo) antes de criar: ①nível de componente — mude apenas o componente conflitante, new_value contém só essa parte; ②com fonte — source indica a base do conflito; ③consistência — nenhum conflito novo com outras entradas; ④uma reescrita permitida, desista (reject) após duas tentativas falhas. Roteamento (teoria da causa latente): conflito de mesma causa → crie ponto de mudança aqui; causa diferente → crie nova entrada com memory_remember. Um ponto de mudança precisa de N reaparições (padrão 3) para auto-ativar; approve ativa manualmente; reject reverte (a memória original fica intacta). Memórias de linha vermelha com importance≥4 não podem receber pontos de mudança.
+- memory_changepoint.param.action: Ação: create = criar ponto candidato; approve = ativar manualmente; reject = reverter (superseded, original intacta); list = listar pontos de mudança.
+- memory_changepoint.param.target_id: Id da entrada de memória alvo (para create; completo ou prefixo de 12 caracteres).
+- memory_changepoint.param.level: Nível da entrada alvo (para create, ex.: fact/lesson/topic/rules/project).
+- memory_changepoint.param.component: Componente conflitante (para create: qual campo ou frase conflita).
+- memory_changepoint.param.old_value: Valor antigo (para create: o trecho da memória original; pode ser vazio).
+- memory_changepoint.param.new_value: Valor novo (para create: o conteúdo correto sustentado pelo conflito; apenas a parte conflitante).
+- memory_changepoint.param.source: Fonte do conflito (para create: qual conversa ou fato novo).
+- memory_changepoint.param.id: Id do ponto de mudança (para approve/reject; id completo).
+- memory_changepoint.param.status: Filtrar por status (para list: candidate/active/superseded; omitir = todos).

@@ -656,6 +656,13 @@ export function buildHitInjection(
       : ''
     lines.push(`[${proj} : ${h.level}] [${h.id}]${time}`)
     lines.push(h.content)
+    // P3：生效改动点附在原文后（原记忆不改写，注入时带最新修正）。
+    try {
+      const active = db.activeChangePoints(h.id)
+      if (active.length > 0) {
+        for (const cp of active) lines.push(`（已生效改动：${cp.component}「${cp.old_value}」→「${cp.new_value}」）`)
+      }
+    } catch { /* 改动点读取失败不影响命中注入 */ }
     lines.push('')
   }
   lines.push(lbl('inject.boundary')) // #115：命中块同样贴在用户消息前，同款边界

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.37.0-cortex-p3 (2026-11-25) — fork of meow-memory
+
+### 新增：P3 再巩固带追溯（RFC-001 改造四）
+
+- 新增 `src/changepoint.ts` + `change_point` 表：组件级改动点（target_id/component/old_value/new_value/source/status/repeat_count），状态机 candidate→复现N次→active→superseded；**原记忆永不改写**（Bouton 消退式叠加，回滚=superseded，追溯天然完整）。
+- 复现信号：目标条目每次被检索命中（bumpHit）即 candidate repeat_count+1，达 consolidateAt（默认 3）自动转正——预测误差需重复才压过旧迹。
+- 新工具 `memory_changepoint`（create/approve/reject/list）：描述内嵌预测误差门控（只在冲突时创建）、外置大脑四查（组件级/有来源/一致性/两次不过放弃）、同源/异源分流（潜在原因理论）；importance≥4 红线拒绝；maxActive 防漂移上限。
+- 注入与 memory_search 结果自动附带**生效改动点**（原文后追加「已生效改动」行）。
+- 配置 `changepoint`（enabled/consolidateAt/maxActive）活配置 getter；设置页「再巩固带追溯（P3）」分组；zh/en/pt-br 工具文案与三语包对齐。
+- 测试：`tests/changepoint.test.mjs` 17 项（红线拒绝/复现推进/转正/回滚/上限/原记忆不改写）；上游 677 项回归（3 处工具计数断言更新为 8/9）、decay 17、semantic 16、cluster 16、smoke 29 全绿。
+
 ## v0.36.0-cortex-p2 (2026-11-21) — fork of meow-memory
 
 ### 新增：P2 自动归纳巩固（RFC-001 改造三）

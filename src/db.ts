@@ -21,6 +21,7 @@ import { shouldArchive, type DecayConfig } from './decay.js'
 import { fillTemplate, getPromptLang, keyedValue } from './prompt-loader.js'
 import { registerCreatedWorkspace } from './trust.js'
 import { embedRow, type Vec } from './vector.js'
+import { changePointConfigOf, type ChangePoint } from './changepoint.js'
 
 export type Level = 'soul' | 'user' | 'project' | 'fact' | 'lesson' | 'topic' | 'rules'
 export type Status = 'active' | 'archived' | 'stale'
@@ -292,6 +293,21 @@ export class MemoryDb {
       vec TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     )`)
+    // P3 再巩固：组件级改动点表（原记忆永不改写，改动点追加式叠加）。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS change_point (
+      id TEXT PRIMARY KEY,
+      target_id TEXT NOT NULL,
+      level TEXT NOT NULL,
+      component TEXT NOT NULL,
+      old_value TEXT NOT NULL,
+      new_value TEXT NOT NULL,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'candidate',
+      repeat_count INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`)
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_cp_target ON change_point (target_id, status)`)
     this.upgrade()
     this.backfillVecs()
   }
@@ -562,6 +578,100 @@ export class MemoryDb {
       Date.now(),
       id,
     )
+    // P3 复现信号：被检索命中 ≈ 冲突被重复证实——candidate 改动点计数推进。
+    try {
+      const cfg = changePointConfigOf()
+      if (cfg.enabled) this.bumpChangePoints(id, cfg.consolidateAt)
+    } catch { /* 复现推进失败不影响命中链路 */ }
+  }
+
+  // ── P3 再巩固：组件级改动点（change_point 表） ───────────────────────────
+
+  /** 创建改动点（预测误差门控通过后由模型经工具调用）。importance≥4 红线拒绝；
+   *  active 数达 maxActive 拒绝（防漂移冗余）。返回创建结果。 */
+  createChangePoint(
+    input: { targetId: string; level: string; component: string; oldValue: string; newValue: string; source: string },
+    opts: { targetImportance: number; maxActive: number },
+  ): { ok: true; cp: ChangePoint } | { ok: false; reason: string } {
+    if (opts.targetImportance >= 4) return { ok: false, reason: '红线豁免：importance≥4 的记忆不允许挂改动点' }
+    const activeN = (this.p(`SELECT COUNT(*) AS n FROM change_point WHERE target_id = ? AND status = 'active'`).get(input.targetId) as { n: number }).n
+    if (activeN >= opts.maxActive) return { ok: false, reason: `该条目已有 ${activeN} 条生效改动（上限 ${opts.maxActive}），请先合并或回滚旧改动` }
+    const now = Date.now()
+    const cp: ChangePoint = {
+      id: newId(now),
+      target_id: input.targetId,
+      level: input.level,
+      component: input.component,
+      old_value: input.oldValue,
+      new_value: input.newValue,
+      source: input.source,
+      status: 'candidate',
+      repeat_count: 0,
+      created_at: now,
+      updated_at: now,
+    }
+    this.db
+      .prepare(`INSERT INTO change_point (id, target_id, level, component, old_value, new_value, source, status, repeat_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(cp.id, cp.target_id, cp.level, cp.component, cp.old_value, cp.new_value, cp.source, cp.status, cp.repeat_count, cp.created_at, cp.updated_at)
+    return { ok: true, cp }
+  }
+
+  /** 复现推进：目标条目被检索命中（bumpHit）时，其 candidate 改动点 repeat_count+1，
+   *  达 consolidateAt 转 active。返回本次转正条数。 */
+  bumpChangePoints(targetId: string, consolidateAt: number): number {
+    let promoted = 0
+    const rows = this.p(`SELECT id, repeat_count, status FROM change_point WHERE target_id = ? AND status = 'candidate'`).all(targetId) as Array<{ id: string; repeat_count: number; status: string }>
+    for (const r of rows) {
+      const next = r.repeat_count + 1
+      const status = next >= consolidateAt ? 'active' : 'candidate'
+      this.p(`UPDATE change_point SET repeat_count = ?, status = ?, updated_at = ? WHERE id = ?`).run(next, status, Date.now(), r.id)
+      if (status === 'active') promoted++
+    }
+    return promoted
+  }
+
+  /** 手动转正（agent 确认冲突复现充分）。 */
+  approveChangePoint(id: string): boolean {
+    return this.p(`UPDATE change_point SET status = 'active', updated_at = ? WHERE id = ?`).run(Date.now(), id).changes > 0
+  }
+
+  /** 回滚/打回：置 superseded（原记忆不动，改动点失效=自发恢复）。 */
+  supersedeChangePoint(id: string): boolean {
+    return this.p(`UPDATE change_point SET status = 'superseded', updated_at = ? WHERE id = ?`).run(Date.now(), id).changes > 0
+  }
+
+  /** 按状态列出改动点（可指定目标条目；全量供工具 list）。 */
+  listChangePoints(targetId?: string, status?: ChangePoint['status']): ChangePoint[] {
+    const where: string[] = []
+    const args: unknown[] = []
+    if (targetId !== undefined) {
+      where.push('target_id = ?')
+      args.push(targetId)
+    }
+    if (status !== undefined) {
+      where.push('status = ?')
+      args.push(status)
+    }
+    const sql = `SELECT * FROM change_point${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC`
+    return (this.p(sql).all(...args) as Array<Record<string, unknown>>).map((r) => ({
+      id: String(r.id),
+      target_id: String(r.target_id),
+      level: String(r.level),
+      component: String(r.component),
+      old_value: String(r.old_value),
+      new_value: String(r.new_value),
+      source: String(r.source),
+      status: String(r.status) as ChangePoint['status'],
+      repeat_count: Number(r.repeat_count ?? 0),
+      created_at: Number(r.created_at),
+      updated_at: Number(r.updated_at),
+    }))
+  }
+
+  /** 某目标条目当前生效（active）的改动点。 */
+  activeChangePoints(targetId: string): ChangePoint[] {
+    return this.listChangePoints(targetId, 'active')
   }
 
   // ── P1 语义联想：向量存取（vec 表，id 全局唯一） ─────────────────────────

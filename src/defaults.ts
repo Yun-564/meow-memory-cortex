@@ -85,6 +85,13 @@ export const CONFIG_DEFAULTS = {
     consolidateAt: 3,
     maxActive: 5,
   },
+  /** P4 persona 蒸馏（睡眠期皮层转移）：minIntervalDays=两次蒸馏最小间隔（天）；
+   *  maxChars=persona 描述字数上限（注入预算）。 */
+  persona: {
+    enabled: true,
+    minIntervalDays: 7,
+    maxChars: 400,
+  },
   /** 隐私倾向（默认关=记忆如实记录）：开启后 memory_remember / memory_update 的
    *  工具描述追加「不记录敏感信息」红线句（prompt 级约束，非写入闸门）。 */
   privacy: { enabled: false },

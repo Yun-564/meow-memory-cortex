@@ -55,6 +55,7 @@ import {
 } from './dream.js'
 import { CONSOLIDATE_DEFAULTS, type ConsolidateConfig } from './cluster.js'
 import { CHANGEPOINT_DEFAULTS, setChangePointGetter, type ChangePointConfig } from './changepoint.js'
+import { PERSONA_DEFAULTS, setPersonaGetter, type PersonaConfig } from './persona.js'
 import { buildHitInjection, buildInjection, buildReinjection, clearReinjectPending, isReinjectPending, markAccessed, markReinjectPending, markSearched, readProjectQueried, readSeen, readInjected, releaseSeen } from './inject.js'
 import { migrateLegacy } from './migrate.js'
 import { buildReflectMessage, consecutiveToolSteps, PLUGIN_SOURCE, REFLECT_MARKER, scanTurn } from './reflect.js'
@@ -347,6 +348,17 @@ const config = z.object({
       maxActive: z.number().min(1).max(50).default(5),
     })
     .default({}),
+  /** P4 persona 蒸馏（睡眠期皮层转移：dream 期间把沉淀的行为准则提炼进 soul 层
+   *  persona 自我画像，随首轮注入塑造行为——行为层成长，不碰权重）。 */
+  persona: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** 两次蒸馏最小间隔（天）——睡眠期慢转移节奏。 */
+      minIntervalDays: z.number().min(1).max(90).default(7),
+      /** persona 描述字数上限（注入预算约束）。 */
+      maxChars: z.number().min(100).max(2000).default(400),
+    })
+    .default({}),
   /** 整理任务的模型（可选换模型）。反思/梦境永远在主窗口执行（steer）——配置了
    *  model 时仅在这两类轮的请求上经 agent/request waterfall 覆盖 provider/model，
    *  轮次结束自动换回主模型；不再提供"独立执行"开关（v0.24 移除）。 */
@@ -501,6 +513,14 @@ export function validateConfigUserLayer(value: unknown): void {
       if (cpv[k] !== undefined && typeof cpv[k] !== 'number') throw new Error(`changepoint.${k} 必须是数字`)
     }
   }
+  if (v.persona !== undefined) {
+    if (v.persona === null || typeof v.persona !== 'object' || Array.isArray(v.persona)) throw new Error('persona 必须是对象')
+    const pv = v.persona as Record<string, unknown>
+    if (pv.enabled !== undefined && typeof pv.enabled !== 'boolean') throw new Error('persona.enabled 必须是布尔值')
+    for (const k of ['minIntervalDays', 'maxChars'] as const) {
+      if (pv[k] !== undefined && typeof pv[k] !== 'number') throw new Error(`persona.${k} 必须是数字`)
+    }
+  }
 }
 
 /** Read a legacy config object or the current Host's root volatile reference. */
@@ -522,7 +542,7 @@ export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> |
   if (user === undefined || user === null || typeof user !== 'object') return patch
   const base = (typeof patch === 'object' && patch !== null ? { ...(patch as Record<string, unknown>) } : {}) as Record<string, unknown>
   for (const [key, value] of Object.entries(user)) {
-    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint') {
+    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint' || key === 'persona') {
       // 子对象浅合并：用户只改一个子字段不丢 patch 里的其余键
       const pv = (base[key] ?? {}) as Record<string, unknown>
       const uv = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
@@ -560,6 +580,8 @@ interface ResolvedConfig {
   consolidate: ConsolidateConfig
   /** P3 再巩固：注册期消费（改动点工具 + 复现推进）。 */
   changepoint: ChangePointConfig
+  /** P4 persona 蒸馏：dream 收集轮消费（睡眠期皮层转移）。 */
+  persona: PersonaConfig
   /** 隐私倾向：注册期消费（工具描述拼接）。 */
   privacy: { enabled: boolean }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
@@ -576,6 +598,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const sm = (c.semantic ?? {}) as Partial<SemanticConfig>
   const cs = (c.consolidate ?? {}) as Partial<ConsolidateConfig>
   const cp = (c.changepoint ?? {}) as Partial<ChangePointConfig>
+  const pr = (c.persona ?? {}) as Partial<PersonaConfig>
   return {
     enabled: c.enabled ?? true,
     projectDir: c.projectDir ?? '.dsh-meow',
@@ -641,6 +664,11 @@ function resolveConfig(config: unknown): ResolvedConfig {
       enabled: cp.enabled ?? CHANGEPOINT_DEFAULTS.enabled,
       consolidateAt: typeof cp.consolidateAt === 'number' && Number.isFinite(cp.consolidateAt) && cp.consolidateAt >= 1 ? Math.round(cp.consolidateAt) : CHANGEPOINT_DEFAULTS.consolidateAt,
       maxActive: typeof cp.maxActive === 'number' && Number.isFinite(cp.maxActive) && cp.maxActive >= 1 ? Math.round(cp.maxActive) : CHANGEPOINT_DEFAULTS.maxActive,
+    },
+    persona: {
+      enabled: pr.enabled ?? PERSONA_DEFAULTS.enabled,
+      minIntervalDays: typeof pr.minIntervalDays === 'number' && Number.isFinite(pr.minIntervalDays) && pr.minIntervalDays >= 1 ? Math.round(pr.minIntervalDays) : PERSONA_DEFAULTS.minIntervalDays,
+      maxChars: typeof pr.maxChars === 'number' && Number.isFinite(pr.maxChars) && pr.maxChars >= 100 ? Math.round(pr.maxChars) : PERSONA_DEFAULTS.maxChars,
     },
     privacy: {
       enabled: pv.enabled ?? false,
@@ -1353,6 +1381,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   resolvedView = resolved
   setConsolidateGetter(() => resolved.consolidate) // P2 归纳配置活读取（dream 各入口共用）
   setChangePointGetter(() => resolved.changepoint) // P3 再巩固配置活读取（工具与复现推进共用）
+  setPersonaGetter(() => resolved.persona) // P4 persona 蒸馏配置活读取（dream 收集轮）
   if (sourceWaitArmed && settingsGet === undefined) {
     ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
   }
@@ -2501,6 +2530,7 @@ export { DECAY_DEFAULTS, activationFactor, decayWeight, boostWeight, shouldArchi
 export { SEMANTIC_DEFAULTS, embed, embedRow, cosine, rrf } from './vector.js'
 export { CONSOLIDATE_DEFAULTS, clusterCandidates, type ConsolidateConfig, type Cluster } from './cluster.js'
 export { CHANGEPOINT_DEFAULTS, changePointAllowed, advanceStatus, changePointConfigOf, setChangePointGetter, type ChangePointConfig, type ChangePointStatus, type ChangePoint } from './changepoint.js'
+export { PERSONA_DEFAULTS, findPersona, personaDue, collectPersona, personaConfigOf, setPersonaGetter, type PersonaConfig, type PersonaMaterial } from './persona.js'
 export { fillTemplate, keyedValue, resolveSlotText, setPromptLang, getPromptLang, DEFAULT_LANG, SLOTS } from './prompt-loader.js'
 export { DEFAULT_HOME_DIR, activeHomeDir, setActiveHomeDir, dshHomeDir, pluginRootDir, homeDirPresets, resolveHomeDir, switchHomeDir, type HomeDirSwitch } from './home-dir.js'
 export { setMemoryToolGate, registerMemoryTools } from './tools.js'

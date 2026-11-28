@@ -24,6 +24,7 @@
 - dream.round.project-summary: 项目总结
 - dream.round.consolidate: 归纳巩固
 - dream.round.verify: 归纳验证
+- dream.round.persona: persona 蒸馏
 - dream.cluster.header: 候选簇 {n}
 - dream.cluster.typical: 典型事例：
 - dream.cluster.delta: 特殊点：

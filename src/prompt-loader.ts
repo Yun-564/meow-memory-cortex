@@ -61,6 +61,7 @@ export const SLOTS = [
   'dream-atomic',
   'dream-topic',
   'dream-project-summary',
+  'dream-persona',
   'welcome-guide',
   'first-create-notice',
   'external-memory-notice',
@@ -76,6 +77,7 @@ export const SLOT_PARAMS: Partial<Record<SlotName, readonly string[]>> = {
   'dream-header': ['timestamp', 'idx', 'total', 'roundKind'],
   'dream-topic': ['list'],
   'dream-project-summary': ['projects'],
+  'dream-persona': ['material'],
   'welcome-guide': ['homePath'],
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.38.0-cortex-p4 (2026-11-28) — fork of meow-memory
+
+### 新增：P4 persona 蒸馏（RFC-001 改造五·行为改变近路 / 睡眠期皮层转移）
+
+- 新增 `src/persona.ts`：`findPersona`（soul 层 title=persona 优先、content 前缀兜底）/ `personaDue`（间隔门槛）/ `collectPersona`（素材=user 偏好 + 全局 rules(importance≥2) + 高频 lesson(hit_count 降序)，上限截断）；`PERSONA_DEFAULTS`{enabled, minIntervalDays:7, maxChars:400}。
+- dream 新增 `persona` 轮（project-summary 之后）：间隔内不触发；轮 prompt `dream-persona.md` ×3 指示模型增量蒸馏（保留仍有效部分、只收稳定准则、保留用户原话、≤400 字），经 memory_update(personaId) 或 memory_remember(level=soul, title=persona) 落库——persona 随首轮【关于你】注入塑造行为，不碰权重。
+- 配置 `persona` 组（enabled/minIntervalDays/maxChars）+ 活配置 getter + 设置页「persona 蒸馏（P4）」+ zh/en/pt-br 三语包（check-lang 14 槽位对齐）。
+- 测试：`tests/persona.test.mjs` 19 项（识别/间隔/素材过滤/开关）；主套件 677 项（dream 轮次断言更新为 4 轮）；decay/semantic/cluster/changepoint/smoke 全绿。
+
 ## v0.37.0-cortex-p3 (2026-11-25) — fork of meow-memory
 
 ### 新增：P3 再巩固带追溯（RFC-001 改造四）

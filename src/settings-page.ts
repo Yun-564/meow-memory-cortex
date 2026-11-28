@@ -148,6 +148,14 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    title: 'settings.group.persona',
+    fields: [
+      { key: 'enabled', sub: 'persona', label: 'settings.field.personaEnabled.label', type: 'bool', hint: 'settings.field.personaEnabled.hint' },
+      { key: 'minIntervalDays', sub: 'persona', label: 'settings.field.persona.minIntervalDays.label', type: 'num', hint: 'settings.field.persona.minIntervalDays.hint' },
+      { key: 'maxChars', sub: 'persona', label: 'settings.field.persona.maxChars.label', type: 'num', hint: 'settings.field.persona.maxChars.hint' },
+    ],
+  },
+  {
     title: 'settings.group.delegate',
     fields: [
       { key: 'model', sub: 'delegate', label: 'settings.field.delegateModel.label', type: 'str', hint: 'settings.field.delegateModel.hint', placeholder: 'settings.field.delegateModel.placeholder' },

@@ -42,6 +42,7 @@ import { workspaceOf } from './tools.js'
 import { DEFAULT_RULES_REVIEW_DAYS } from './defaults.js'
 import { PLUGIN_SOURCE } from './source.js'
 import { clusterCandidates, CONSOLIDATE_DEFAULTS, type Cluster, type ConsolidateConfig } from './cluster.js'
+import { collectPersona, PERSONA_DEFAULTS, type PersonaConfig } from './persona.js'
 import type { Vec } from './vector.js'
 
 /** P2 归纳配置的活读取器（index.ts apply 期注入，与 rulesReviewDays 的 getter 同模式）。 */
@@ -52,6 +53,16 @@ export function setConsolidateGetter(fn: () => ConsolidateConfig): void {
 /** 当前归纳配置（参数显式 > 活配置 > 出厂默认）。 */
 function consolidateOf(explicit: ConsolidateConfig | undefined): ConsolidateConfig {
   return explicit ?? liveConsolidate?.() ?? CONSOLIDATE_DEFAULTS
+}
+
+/** P4 persona 蒸馏配置活读取器（同模式）。 */
+let livePersona: (() => PersonaConfig) | null = null
+export function setPersonaGetter(fn: () => PersonaConfig): void {
+  livePersona = fn
+}
+/** 当前蒸馏配置（参数显式 > 活配置 > 出厂默认）。 */
+function personaOf(explicit: PersonaConfig | undefined): PersonaConfig {
+  return explicit ?? livePersona?.() ?? PERSONA_DEFAULTS
 }
 
 // ── 执行体（steer，主窗口） ─────────────────────────────────────────────────
@@ -87,14 +98,18 @@ export interface DreamGroup {
   rows: MemoryRow[]
 }
 
-/** 一轮 = 一种记忆类型（原子 / 归纳 / 验证 / topic / 项目总结）。 */
+/** 一轮 = 一种记忆类型（原子 / 归纳 / 验证 / topic / 项目总结 / persona 蒸馏）。 */
 export interface DreamRound {
-  kind: 'atomic' | 'consolidate' | 'verify' | 'topic' | 'project-summary'
+  kind: 'atomic' | 'consolidate' | 'verify' | 'topic' | 'project-summary' | 'persona'
   groups: DreamGroup[]
   /** 仅 project-summary 轮：本窗口涉及的项目名清单（AI 逐个调 memory_project 复查）。 */
   projects?: string[]
   /** 仅 consolidate/verify 轮：候选簇（归纳素材 / 验证素材）。 */
   clusters?: Cluster[]
+  /** 仅 persona 轮：蒸馏素材（现有 persona + 素材块）。 */
+  personaId?: string
+  personaCurrent?: string
+  personaMaterial?: string
 }
 
 /** 绝对时间戳（UTC 分钟级，与封存时间戳一致）。 */
@@ -140,6 +155,7 @@ export function collectDreamRounds(
   dir = '.dsh-meow',
   rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS,
   consolidate: ConsolidateConfig = CONSOLIDATE_DEFAULTS,
+  persona: PersonaConfig = PERSONA_DEFAULTS,
 ): DreamRound[] {
   // 清单范围 = 本窗口建立（source_session）∪ 注入/检索/查阅（seen）∪ 写过（written，
   // v0.23.0——经 memory_project 全景看到条目后 update 它，不落任何旧痕迹（全景刻意不标记），
@@ -182,6 +198,13 @@ export function collectDreamRounds(
   const projects = new Set<string>()
   for (const r of [...atomic, ...topic]) for (const p of projectList(r.project)) projects.add(p)
   if (projects.size > 0) rounds.push({ kind: 'project-summary', groups: [], projects: [...projects].sort() })
+  // P4 persona 蒸馏轮（睡眠期皮层转移）：间隔门槛内不蒸馏（collectPersona 返回 null 即跳过）。
+  try {
+    const pm = collectPersona(db, persona)
+    if (pm !== null) {
+      rounds.push({ kind: 'persona', groups: [], personaId: pm.personaId, personaCurrent: pm.current, personaMaterial: pm.material })
+    }
+  } catch { /* 蒸馏素材收集失败不阻塞 dream 其余轮 */ }
   return rounds
 }
 
@@ -255,6 +278,14 @@ export function buildDreamMessage(
   } else if (round.kind === 'project-summary') {
     // 项目总结轮：不带条目列表——AI 自己逐个调 memory_project 看当前项目描述（用户拍板 2026-08-22）。
     lines.push(...resolveSlotText('dream-project-summary', { projects: (round.projects ?? []).join('、'), groupMarker }).split('\n'))
+  } else if (round.kind === 'persona') {
+    // P4 persona 蒸馏轮：素材=沉淀准则块；AI 调工具增量更新/新建 soul 层 persona 条目。
+    lines.push(...resolveSlotText('dream-persona', {
+      material: round.personaMaterial ?? '（无素材）',
+      current: round.personaCurrent || '（尚无 persona——本次为首次蒸馏）',
+      personaId: round.personaId || '（无）',
+      groupMarker,
+    }).split('\n'))
   } else {
     const kwLabel = lbl('dream.row.keywordsLabel')
     const noneLabel = lbl('dream.row.none')
@@ -451,11 +482,11 @@ export function disposeDreamHeartbeats(): void {
   for (const sid of [...dreamHeartbeats.keys()]) stopDreamHeartbeat(sid)
 }
 
-export function startWindowDream(ctx: Context, agent: { session?: { header?: { id?: string } } }, workspace: string, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, consolidate?: ConsolidateConfig): boolean {
+export function startWindowDream(ctx: Context, agent: { session?: { header?: { id?: string } } }, workspace: string, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, consolidate?: ConsolidateConfig, persona?: PersonaConfig): boolean {
   const sessionId = agent.session?.header?.id
   if (!sessionId) return false
   const db = getDb(workspace, dir)
-  const rounds = collectDreamRounds(db, sessionId, workspace, dir, rulesReviewDays, consolidateOf(consolidate))
+  const rounds = collectDreamRounds(db, sessionId, workspace, dir, rulesReviewDays, consolidateOf(consolidate), personaOf(persona))
   if (rounds.length === 0) {
     // 无本窗口记忆（建立的 ∪ 提取过的都无）：也推进 last_dream_time（= 本窗口无可整理），避免 need=true 恒成立、每轮空扫到 24h
     db.finishDream(sessionId, Date.now())
@@ -492,7 +523,7 @@ export function startWindowDream(ctx: Context, agent: { session?: { header?: { i
  * 多组不分轮——只有第 0 组经 sendMemoryTurn 另起 turn，整个 dream 任务一个
  * turn、一根折叠横条）；steer 失败同旧行为：租约 30min 过期自愈兜底。
  */
-export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, consolidate?: ConsolidateConfig): void {
+export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: DreamStateCallback, rulesReviewDays: number = DEFAULT_RULES_REVIEW_DAYS, consolidate?: ConsolidateConfig, persona?: PersonaConfig): void {
   const sessionId = (agent as { session?: { header?: { id?: string } } })?.session?.header?.id
   const ws = (agent as { session?: { header?: { cwd?: string } } })?.session?.header?.cwd
   if (typeof sessionId !== 'string' || typeof ws !== 'string' || ws.length === 0) return
@@ -516,7 +547,7 @@ export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: D
   const storedPlan = db.getDreamMeta(`dreamplan:${sessionId}`)
   const rounds: DreamRound[] = storedPlan !== undefined
     ? JSON.parse(storedPlan) as DreamRound[]
-    : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays, consolidateOf(consolidate))
+    : collectDreamRounds(db, sessionId, ws, dir, rulesReviewDays, consolidateOf(consolidate), personaOf(persona))
   const nextIdx = lease.group_idx + 1
   if (nextIdx < rounds.length) {
     // CAS 推进：多实例同收 turn-stopping 时只有一个成功，其余跳过

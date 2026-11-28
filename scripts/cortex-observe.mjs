@@ -72,4 +72,27 @@ const newRules = []
 for (const r of q(`SELECT id, content, created_at, source_session FROM rules WHERE created_at > ? ORDER BY created_at DESC LIMIT 5`, now - 3 * DAY)) newRules.push(r)
 console.log(`[P2 规律] 近3天新rules=${newRules.length}`)
 for (const r of newRules) console.log(`  - ${String(r.content).slice(0, 60)}`)
+
+// 7. P3 改动点（change_point 表，P3 加载后才有）
+try {
+  const cps = db.prepare(`SELECT id, target_id, status, component FROM change_point`).all()
+  const active = cps.filter((r) => r.status === 'active')
+  const candidate = cps.filter((r) => r.status === 'candidate')
+  const superseded = cps.filter((r) => r.status === 'superseded')
+  // 红线检查：改动点挂在 importance≥4 的目标条目上（创建端应拒绝，此处复核）
+  let redline = 0
+  for (const cp of [...active, ...candidate]) {
+    for (const lv of levels) {
+      const row = db.prepare(`SELECT importance FROM ${lv} WHERE id = ?`).get(cp.target_id)
+      if (row && row.importance >= 4) {
+        redline++
+        break
+      }
+    }
+  }
+  console.log(`[P3 改动点] 总=${cps.length} candidate=${candidate.length} active=${active.length} superseded=${superseded.length} 红线挂点=${redline}${redline > 0 ? ' <<< RED' : ''}`)
+  for (const cp of active.slice(0, 3)) console.log(`  - [active] ${String(cp.component).slice(0, 30)}`)
+} catch {
+  console.log('[P3 改动点] 表不存在（P3 尚未随重启加载）')
+}
 db.close()

@@ -24,6 +24,7 @@
 - dream.round.project-summary: project summary
 - dream.round.consolidate: consolidation
 - dream.round.verify: verification
+- dream.round.persona: persona distillation
 - dream.cluster.header: Cluster {n}
 - dream.cluster.typical: Typical exemplar:
 - dream.cluster.delta: Exceptions:

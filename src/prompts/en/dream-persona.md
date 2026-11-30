@@ -9,7 +9,7 @@ Your task:
    - If the "current persona" below is non-empty: this is **incremental distillation** — keep the parts that are still valid, merge newly settled rules, drop overturned/stale ones, and output the complete new persona (not just the additions).
 3. Persist (either path):
    - Current persona id = {personaId}; if it is not "（无）": call memory_update with id={personaId} and content = the full new persona text (do not touch other params);
-   - If the id is "（无）" (first distillation): call memory_remember with level=soul, title=persona, project=全局, importance=3, 8-13 keywords (e.g. persona, personality portrait, behavior rules, self-description, assistant style), content = the full new persona text.
+   - If the id is "（无）" (first distillation): call memory_remember with level=soul, project=全局, importance=3, 8-13 keywords (e.g. persona, personality portrait, behavior rules, self-description, assistant style), content = the full new persona text, **with content starting with the half-width "persona:" prefix** (the recognition prefix, e.g. "persona:A long-term engineering partner. ...").
 4. Your reply body only briefly states the distillation result (added/kept/removed how many rules); the persona text lands in the store via the tool call — do not repeat it in full.
 
 === Current persona ===

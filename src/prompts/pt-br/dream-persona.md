@@ -9,7 +9,7 @@ Sua tarefa:
    - Se a "persona atual" abaixo não estiver vazia: é **destilação incremental** — mantenha as partes ainda válidas, mescle as regras recém-assentadas, remova as superadas e produza a persona nova completa (não apenas as adições).
 3. Persistir (um dos caminhos):
    - Id da persona atual = {personaId}; se não for "（无）": chame memory_update com id={personaId} e content = texto completo da nova persona (não altere outros parâmetros);
-   - Se o id for "（无）" (primeira destilação): chame memory_remember com level=soul, title=persona, project=全局, importance=3, 8-13 palavras-chave (ex.: persona, retrato de personalidade, regras de comportamento, autodescrição, estilo de assistente), content = texto completo da nova persona.
+   - Se o id for "（无）" (primeira destilação): chame memory_remember com level=soul, project=全局, importance=3, 8-13 palavras-chave (ex.: persona, retrato de personalidade, regras de comportamento, autodescrição, estilo de assistente), content = texto completo da nova persona, **com o content começando pelo prefixo "persona:" em meia largura** (o prefixo de reconhecimento, ex.: "persona:Um parceiro de engenharia de longo prazo. ...").
 4. Sua resposta apenas resume brevemente o resultado (quantas regras adicionadas/mantidas/removidas); o texto da persona entra no armazenamento pela chamada de ferramenta — não o repita por extenso.
 
 === Persona atual ===

@@ -95,4 +95,30 @@ try {
 } catch {
   console.log('[P3 改动点] 表不存在（P3 尚未随重启加载）')
 }
+
+// 8. P4 persona 蒸馏：soul 层 persona 条目（title=persona 或 content 前缀）
+try {
+  const pr = db.prepare(`SELECT id, title, content, importance, updated_at, created_at FROM soul WHERE status='active' AND (title='persona' OR lower(content) LIKE 'persona:%' OR lower(content) LIKE 'persona：%')`).all()
+  if (pr.length === 0) {
+    console.log('[P4 persona] 无 persona 条目（首次蒸馏未发生——dream persona 轮待触发）')
+  } else {
+    for (const p of pr) {
+      const ageDays = ((now - p.updated_at) / DAY).toFixed(1)
+      const chars = String(p.content).length
+      const over = chars > 400
+      console.log(`[P4 persona] id=${p.id.slice(0, 12)} 字数=${chars}${over ? ' <<< 超400' : ''} 更新于${ageDays}天前 imp=${p.importance}`)
+      console.log(`  - ${String(p.content).slice(0, 80).replace(/\s+/g, ' ')}`)
+    }
+  }
+} catch {
+  console.log('[P4 persona] 读取失败')
+}
+// 蒸馏轮触发记录（dream-debug.log）
+try {
+  let personaRounds = 0
+  if (existsSync(logPath)) {
+    for (const l of readFileSync(logPath, 'utf8').split('\n')) if (l.includes('persona')) personaRounds++
+  }
+  console.log(`[P4 蒸馏轮] 日志提及 persona 次数=${personaRounds}`)
+} catch { /* 忽略 */ }
 db.close()

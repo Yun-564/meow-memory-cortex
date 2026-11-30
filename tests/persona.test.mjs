@@ -60,10 +60,11 @@ const { PERSONA_DEFAULTS, findPersona, personaDue, collectPersona } = lib
     // 关闭开关
     check('enabled=false 不收集', collectPersona(db, { enabled: false, minIntervalDays: 7, maxChars: 400 }) === null)
 
-    // content 前缀兜底识别（title 不是 persona 时）
-    const p2 = db.insert({ level: 'soul', content: 'persona: 兜底画像', importance: 2, keywords: ['y'], project: '全局', title: '别的标题' })
-    check('content 前缀兜底识别', findPersona(db)?.id === p.id || findPersona(db)?.id === p2.id) // 优先 title=persona（p），兜底仅当 p 不存在——此处 p 存在，验证优先级
+    // content 前缀兜底识别（title 不是 persona 时；全角冒号同样认）
+    const p2 = db.insert({ level: 'soul', content: 'persona：全角冒号画像', importance: 2, keywords: ['y'], project: '全局', title: '别的标题' })
     check('title=persona 优先于前缀兜底', findPersona(db)?.id === p.id)
+    db.update('soul', p.id, { status: 'archived' })
+    check('归档后全角冒号前缀兜底命中', findPersona(db)?.id === p2.id)
 
     lib.closeAllDbs()
   } finally {

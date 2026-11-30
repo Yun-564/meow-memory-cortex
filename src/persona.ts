@@ -35,7 +35,7 @@ export function personaConfigOf(): PersonaConfig {
   return livePersona?.() ?? PERSONA_DEFAULTS
 }
 
-/** persona 条目识别：title==='persona' 优先；其次 content 以 'persona:' 开头（兜底）。 */
+/** persona 条目识别：title==='persona' 优先；其次 content 以 'persona:'（半角/全角冒号均认）开头（兜底）。 */
 export function findPersona(db: Pick<MemoryDb, 'list'>): MemoryRow | undefined {
   for (const r of db.list('soul')) {
     if (r.status !== 'active') continue
@@ -43,7 +43,8 @@ export function findPersona(db: Pick<MemoryDb, 'list'>): MemoryRow | undefined {
   }
   for (const r of db.list('soul')) {
     if (r.status !== 'active') continue
-    if (r.content.trim().toLowerCase().startsWith('persona:')) return r
+    const c = r.content.trim().toLowerCase()
+    if (c.startsWith('persona:') || c.startsWith('persona：')) return r
   }
   return undefined
 }

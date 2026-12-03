@@ -121,4 +121,42 @@ try {
   }
   console.log(`[P4 蒸馏轮] 日志提及 persona 次数=${personaRounds}`)
 } catch { /* 忽略 */ }
+
+// 9. P6 树状关联：边计数 + 悬空边检查（from/to 都不在七层表里=脏边）
+try {
+  const links = db.prepare(`SELECT from_id, to_id, kind FROM link`).all()
+  let dangling = 0
+  for (const l of links) {
+    let found = false
+    for (const lv of levels) {
+      if (db.prepare(`SELECT 1 FROM ${lv} WHERE id = ?`).get(l.from_id) && db.prepare(`SELECT 1 FROM ${lv} WHERE id = ?`).get(l.to_id)) { found = true; break }
+    }
+    // 更精确：两端各自存在即可
+    let fromOk = false
+    let toOk = false
+    for (const lv of levels) {
+      if (db.prepare(`SELECT 1 FROM ${lv} WHERE id = ?`).get(l.from_id)) fromOk = true
+      if (db.prepare(`SELECT 1 FROM ${lv} WHERE id = ?`).get(l.to_id)) toOk = true
+    }
+    if (!(fromOk && toOk)) dangling++
+  }
+  console.log(`[P6 关联边] 总=${links.length} 悬空=${dangling}${dangling > 0 ? ' <<< 黄' : ''}`)
+} catch {
+  console.log('[P6 关联边] link 表不存在（P6 尚未随重启加载）')
+}
+
+// 10. P7 情绪人格 + 真情之门
+try {
+  const em = db.prepare(`SELECT label, valence, arousal, intensity, updated_at FROM emotion_state WHERE id = 1`).get()
+  if (em) {
+    console.log(`[P7 情绪] ${em.label} 效价=${Number(em.valence).toFixed(2)} 唤醒=${Number(em.arousal).toFixed(2)} 强度=${Number(em.intensity).toFixed(2)} 更新于${((now - em.updated_at) / 3_600_000).toFixed(1)}h前`)
+  } else {
+    console.log('[P7 情绪] 未出生（emotion_state 空——首条用户消息时出生锚定）')
+  }
+  const gates = db.prepare(`SELECT verdict FROM gate_event`).all()
+  const pending = gates.filter((g) => g.verdict === 'pending').length
+  console.log(`[P7 真情之门] 越门事件=${gates.length} 待裁决=${pending}${pending > 0 ? ' <<< 待用户裁决' : ''}`)
+} catch {
+  console.log('[P7 情绪] 表不存在（P7 尚未随重启加载）')
+}
 db.close()

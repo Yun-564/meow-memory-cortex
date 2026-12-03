@@ -16,6 +16,14 @@ The candidate clusters below are memories from this window that are lexically si
 - Do not invent information absent from the cluster; keep the typical exemplar verbatim;
 - At most one rule per cluster.
 
+[Tree weaving] (P6 tree association, user-decided design):
+- After distilling the rule / generalized part, weave the tree with memory_link:
+  - rule entry → typical exemplar entry: kind=generalize (the generalized part);
+  - rule entry → other member entries: kind=variant, diff = that member's add/remove/modify differences vs the generalized part (one sentence);
+  - if the whole cluster can further elevate into a principle/concept/solution → record it separately (rules or topic), point kind=abstract at the rule entry;
+- Variant reasoning does NOT traverse the tree: for new events, retrieve the abstraction layer and reason on the spot; only hang a branch when it is solvable (new entry + variant edge + diff);
+- Only hang edges that really exist; never weave a tree from a single isolated memory (the >=3 threshold is guaranteed by clustering).
+
 Candidate clusters:
 {clusters}
 

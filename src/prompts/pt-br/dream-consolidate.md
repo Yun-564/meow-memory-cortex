@@ -16,6 +16,14 @@ Os grupos candidatos abaixo são memórias desta janela lexicalmente parecidas e
 - Não invente informação ausente do grupo; mantenha o exemplo típico na íntegra;
 - No máximo uma regra por grupo.
 
+[Tecendo a árvore] (associação em árvore P6, design decidido pelo usuário):
+- Após destilar a regra / parte generalizada, teça a árvore com memory_link:
+  - entrada da regra → entrada do exemplo típico: kind=generalize (a parte generalizada);
+  - entrada da regra → demais entradas do grupo: kind=variant, diff = as diferenças de adicionar/remover/modificar daquele membro vs a parte generalizada (uma frase);
+  - se o grupo inteiro puder elevar-se ainda mais a um princípio/conceito/solução → registre-o separadamente (rules ou topic), aponte kind=abstract para a entrada da regra;
+- Raciocínio de variante NÃO percorre a árvore: para eventos novos, recupere a camada de abstração e raciocine no local; pendure um galho apenas quando for solucionável (nova entrada + aresta variant + diff);
+- Pendure apenas arestas que realmente existem; nunca teça árvore a partir de uma única memória isolada (o limiar ≥3 é garantido pelo agrupamento).
+
 Grupos candidatos:
 {clusters}
 

@@ -19,6 +19,7 @@ import { REFLECT_MARKER } from './reflect.js'
 import { DREAM_MARKER } from './dream.js'
 import { cosine, embed, rrf } from './vector.js'
 import { changePointConfigOf, type ChangePoint } from './changepoint.js'
+import { type LinkKind } from './link.js'
 
 /** tools.md 键值取用（prompt 文案外置 v0.19.0）：缺键时 keyedValue throw。 */
 const T = (key: string): string => keyedValue('tools', key)
@@ -677,6 +678,22 @@ function searchTool(dir: string, decay?: import('./decay.js').DecayConfig, seman
               content += `\n（已生效改动 ${active.length} 条：${active.map((cp) => `${cp.component}「${cp.old_value}」→「${cp.new_value}」`).join('；')}）`
             }
           } catch { /* 改动点读取失败不影响检索结果 */ }
+          // P6：树关系附在正文后（树枝带通用部分/抽象层上下文）。
+          try {
+            const links = db.linksOf(h.id)
+            if (links.length > 0) {
+              const notes: string[] = []
+              for (const l of links.slice(0, 3)) {
+                const otherId = l.from_id === h.id ? l.to_id : l.from_id
+                const other = db.findById(otherId)
+                if (!other) continue
+                const dir = l.from_id === h.id ? '→' : '←'
+                const head = other.row.content.replace(/\s+/g, ' ').trim().slice(0, 40)
+                notes.push(`${l.kind}${dir}[${other.level}] ${head}${l.diff ? `（差异：${l.diff.slice(0, 60)}）` : ''}`)
+              }
+              if (notes.length > 0) content += `\n（树：${notes.join('；')}）`
+            }
+          } catch { /* 关联边读取失败不影响检索结果 */ }
           return {
             id: h.id,
             level: h.level,
@@ -900,6 +917,7 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
         content: { type: 'string', description: T('memory_update.param.content') },
         status: { type: 'string', enum: ['active', 'archived', 'stale'], description: T('memory_update.param.status') },
         importance: { type: 'integer', description: T('memory_update.param.importance') },
+        salience: { type: 'integer', description: T('memory_update.param.salience') },
         goal: { type: 'string', description: T('memory_update.param.goal') },
         project: { type: 'string', description: T('memory_update.param.project') },
         keywords: { type: 'array', items: { type: 'string' }, description: T('memory_update.param.keywords') },
@@ -946,6 +964,9 @@ function updateTool(dir: string, privacy: boolean): ToolDefinition {
       if (typeof parsed.status === 'string' && ['active', 'archived', 'stale'].includes(parsed.status)) patch.status = parsed.status as MemoryPatch['status']
       const importanceRaw = coerceNumber(parsed.importance)
       if (importanceRaw !== undefined) patch.importance = Math.round(importanceRaw)
+      // P6 显著性：salience≥2=用户着重强调/强情绪（衰减豁免）；0/缺省=不动。
+      const salienceRaw = coerceNumber(parsed.salience)
+      if (salienceRaw !== undefined) patch.salience = Math.max(0, Math.round(salienceRaw))
       if (typeof parsed.goal === 'string' && parsed.goal.trim() && found.level === 'topic') patch.goal = parsed.goal.trim()
       if (typeof parsed.project === 'string' && (found.level === 'project' || found.level === 'fact' || found.level === 'lesson' || found.level === 'rules' || found.level === 'topic')) {
         const cleared = parsed.project.trim() === ''
@@ -1098,6 +1119,85 @@ function homeTool(): ToolDefinition {
   }
 }
 
+function linkTool(dir: string): ToolDefinition {
+  return {
+    name: 'memory_link',
+    description: T('memory_link.description'),
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: { type: 'string', description: T('memory_link.param.action'), enum: ['create', 'list', 'remove'] },
+        from: { type: 'string', description: T('memory_link.param.from') },
+        to: { type: 'string', description: T('memory_link.param.to') },
+        kind: { type: 'string', description: T('memory_link.param.kind'), enum: ['abstract', 'generalize', 'instance', 'variant', 'related'] },
+        diff: { type: 'string', description: T('memory_link.param.diff') },
+        id: { type: 'string', description: T('memory_link.param.id') },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['ok', 'note'],
+        properties: {
+          ok: { type: 'boolean' },
+          note: { type: 'string' },
+          links: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['from_id', 'to_id', 'kind'],
+              properties: {
+                from_id: { type: 'string' },
+                to_id: { type: 'string' },
+                kind: { type: 'string' },
+                diff: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => {
+        const v = value as { ok?: boolean; note?: string; links?: Array<Record<string, unknown>> }
+        return [{
+          type: 'text' as const,
+          text: `${v.ok === true ? '✅' : '⚠️'} ${String(v.note ?? '')}${(v.links ?? []).map((l) => `\n- [${String(l.kind)}] ${String(l.from_id).slice(0, 12)} → ${String(l.to_id).slice(0, 12)}${String(l.diff ?? '') ? `（差异：${String(l.diff)}）` : ''}`).join('')}`,
+        }]
+      },
+    },
+    async execute(args: unknown, exec: ToolRunContext) {
+      refuseOrThrow('write', exec)
+      const parsed = args as { action?: unknown; from?: unknown; to?: unknown; kind?: unknown; diff?: unknown; id?: unknown }
+      const action = typeof parsed.action === 'string' ? parsed.action.trim() : ''
+      if (!action) throw new Error('memory_link: action 不能为空')
+      const workspace = workspaceOf(exec)
+      if (!workspace) throw new Error('memory_link: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+      const db = getDb(workspace, dir)
+      if (action === 'list') {
+        const id = typeof parsed.id === 'string' ? parsed.id.trim() : ''
+        if (!id) throw new Error('memory_link: list 需要 id（目标条目 id）')
+        const links = db.linksOf(id)
+        return { ok: true, note: `与 ${id.slice(0, 12)} 相邻的边共 ${links.length} 条`, links }
+      }
+      const from = typeof parsed.from === 'string' ? parsed.from.trim() : ''
+      const to = typeof parsed.to === 'string' ? parsed.to.trim() : ''
+      const kind = typeof parsed.kind === 'string' ? parsed.kind.trim() : ''
+      const diff = typeof parsed.diff === 'string' ? parsed.diff.trim() : ''
+      if (!from || !to || !kind) throw new Error('memory_link: create/remove 需要 from/to/kind')
+      if (!['abstract', 'generalize', 'instance', 'variant', 'related'].includes(kind)) throw new Error(`memory_link: 未知 kind "${kind}"`)
+      if (action === 'remove') {
+        const ok = db.removeLink(from, to, kind as LinkKind)
+        return { ok, note: ok ? '边已移除' : '边不存在' }
+      }
+      db.upsertLink(from, to, kind as LinkKind, diff)
+      return { ok: true, note: `边已创建/更新：[${kind}] ${from.slice(0, 12)} → ${to.slice(0, 12)}${diff ? `（差异：${diff}）` : ''}`, links: [{ from_id: from, to_id: to, kind, diff }] }
+    },
+  }
+}
+
 function changePointTool(dir: string): ToolDefinition {
   return {
     name: 'memory_changepoint',
@@ -1211,4 +1311,5 @@ export function registerMemoryTools(
   register(projectTool(dir))
   register(homeTool())
   register(changePointTool(dir))
+  register(linkTool(dir))
 }

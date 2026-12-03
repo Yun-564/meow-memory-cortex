@@ -89,3 +89,14 @@
 - memory_changepoint.param.source: Source of the conflict (for create: which conversation or new fact).
 - memory_changepoint.param.id: Change point id (for approve/reject; full id).
 - memory_changepoint.param.status: Filter by status (for list: candidate/active/superseded; omit = all).
+
+### memory_link
+
+- memory_link.description: Manage explicit association edges between memories (tree association): weave the tree "abstraction layer (principle/concept/solution) → generalized part → branches (instances/variants)". A branch = generalized part + add/remove/modify diffs (the diff field, append-only and traceable). When to use: after distilling a generalized part from memories, hang the originals as branches (instance/variant edges + diff); after abstracting a principle/solution, point an abstract edge to the generalized part. Variant reasoning does NOT traverse the tree: retrieve the abstraction layer and reason on the spot. Only maintain edges that really exist.
+- memory_link.param.action: Action: create = add an edge (idempotent upsert per from/to/kind); list = list edges adjacent to an entry; remove = delete an edge.
+- memory_link.param.from: Source entry id (the abstraction layer / generalized part entry).
+- memory_link.param.to: Target entry id (the instance / branch entry).
+- memory_link.param.kind: Edge kind: abstract = abstraction (the principle/concept/solution of the whole tree); generalize = generalized (the skeleton distilled from 3+ similar memories); instance = instance (branch, no diff); variant = variant (branch with add/remove/modify diffs); related = related (weak association).
+- memory_link.param.diff: Diff expression (for create): how this branch adds/removes/modifies relative to the generalized part; may be empty.
+- memory_link.param.id: Target entry id (for list: list all edges adjacent to it).
+- memory_update.param.salience: Salience (P6): 1 = normal (default); >=2 = explicitly emphasized by the user / emotionally strong event (exempt from decay); omit = leave unchanged.

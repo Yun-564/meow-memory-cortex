@@ -89,3 +89,14 @@
 - memory_changepoint.param.source: Fonte do conflito (para create: qual conversa ou fato novo).
 - memory_changepoint.param.id: Id do ponto de mudança (para approve/reject; id completo).
 - memory_changepoint.param.status: Filtrar por status (para list: candidate/active/superseded; omitir = todos).
+
+### memory_link
+
+- memory_link.description: Gerencia arestas de associação explícitas entre memórias (associação em árvore): tece a árvore "camada de abstração (princípio/conceito/solução) → parte generalizada → galhos (instâncias/variantes)". Um galho = parte generalizada + diffs de adicionar/remover/modificar (campo diff, somente acréscimo e rastreável). Quando usar: após destilar uma parte generalizada, pendure as originais como galhos (arestas instance/variant + diff); após abstrair um princípio/solução, aponte uma aresta abstract para a parte generalizada. O raciocínio de variante NÃO percorre a árvore: recupere a camada de abstração e raciocine no local. Mantenha apenas arestas que realmente existem.
+- memory_link.param.action: Ação: create = adicionar aresta (upsert idempotente por from/to/kind); list = listar arestas adjacentes a uma entrada; remove = excluir aresta.
+- memory_link.param.from: Id da entrada de origem (entrada da camada de abstração / parte generalizada).
+- memory_link.param.to: Id da entrada de destino (entrada da instância / galho).
+- memory_link.param.kind: Tipo de aresta: abstract = abstração (o princípio/conceito/solução da árvore inteira); generalize = generalizada (o esqueleto destilado de 3+ memórias similares); instance = instância (galho, sem diff); variant = variante (galho com diffs de adicionar/remover/modificar); related = relacionada (associação fraca).
+- memory_link.param.diff: Expressão de diff (para create): como este galho adiciona/remove/modifica em relação à parte generalizada; pode ser vazio.
+- memory_link.param.id: Id da entrada de destino (para list: listar todas as arestas adjacentes a ela).
+- memory_update.param.salience: Saliência (P6): 1 = normal (padrão); >=2 = enfatizado explicitamente pelo usuário / evento emocionalmente forte (isento de decaimento); omitir = não alterar.

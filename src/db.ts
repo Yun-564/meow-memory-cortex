@@ -22,6 +22,7 @@ import { fillTemplate, getPromptLang, keyedValue } from './prompt-loader.js'
 import { registerCreatedWorkspace } from './trust.js'
 import { embedRow, type Vec } from './vector.js'
 import { changePointConfigOf, type ChangePoint } from './changepoint.js'
+import { type Link, type LinkKind } from './link.js'
 
 export type Level = 'soul' | 'user' | 'project' | 'fact' | 'lesson' | 'topic' | 'rules'
 export type Status = 'active' | 'archived' | 'stale'
@@ -147,6 +148,8 @@ export interface MemoryRow {
   created_at: number
   updated_at: number // 记忆时间戳 = 最后更新时间（dream 封存或 memory_update 刷新）
   last_accessed_at: number | null
+  /** P6 显著性：1=普通；≥2=用户着重强调/强情绪事件（衰减豁免、检索加权）。 */
+  salience: number
   /** 编辑史（建议三）：每次落库写入追加一条事件，分号分隔。格式
    *  `场景-动作-会话短id-turn(n)`（随手记，出处=第 n 轮）或
    *  `场景-动作-会话短id-turnRange(a,b)`（反思/整理，素材=a..b-1 轮，b=处理轮本身）。
@@ -160,6 +163,8 @@ export interface MemoryPatch {
   title?: string | null
   importance?: number
   keywords?: string[]
+  /** P6 显著性：1=普通；≥2=用户着重强调/强情绪（衰减豁免）。 */
+  salience?: number
   status?: Status
   corrected?: number
   project?: string | null
@@ -187,6 +192,7 @@ const COMMON_COLS = `
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   last_accessed_at INTEGER,
+  salience INTEGER NOT NULL DEFAULT 1,
   editHistory_infoFrom TEXT
 `
 
@@ -308,6 +314,19 @@ export class MemoryDb {
       updated_at INTEGER NOT NULL
     )`)
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_cp_target ON change_point (target_id, status)`)
+    // P6 树状关联：关联边表（树由边织成；from=抽象层/通用部分，to=实例/树枝；
+    // diff=树枝相对通用部分的增删改差异表达）。边随记忆条目一同衰减（删除条目时清理）。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS link (
+      from_id TEXT NOT NULL,
+      to_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      diff TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (from_id, to_id, kind)
+    )`)
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_link_from ON link (from_id)`)
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_link_to ON link (to_id)`)
     this.upgrade()
     this.backfillVecs()
   }
@@ -352,6 +371,10 @@ export class MemoryDb {
       // editHistory_infoFrom（建议三）：编辑史审计列，老库补列、存量行 null。
       if (!cols.has('editHistory_infoFrom')) {
         this.db.exec(`ALTER TABLE ${level} ADD COLUMN editHistory_infoFrom TEXT`)
+      }
+      // P6 显著性：老库补列（默认 1=普通；≥2=用户着重强调/强情绪，衰减豁免）。
+      if (!cols.has('salience')) {
+        this.db.exec(`ALTER TABLE ${level} ADD COLUMN salience INTEGER NOT NULL DEFAULT 1`)
       }
       // 旧 UUID（不以 9 位时间前缀开头）→ 按 created_at 重写 id
       const legacy = this.p(`SELECT id FROM ${level}`).all() as Array<{ id: string }>
@@ -498,6 +521,7 @@ export class MemoryDb {
     if (patch.title !== undefined) push('title', patch.title)
     if (patch.importance !== undefined) push('importance', patch.importance)
     if (patch.keywords !== undefined) push('keywords', JSON.stringify(patch.keywords))
+    if (patch.salience !== undefined) push('salience', patch.salience)
     if (patch.status !== undefined) push('status', patch.status)
     if (patch.corrected !== undefined && level === 'lesson') push('corrected', patch.corrected)
     if (patch.project !== undefined && (level === 'project' || level === 'fact' || level === 'lesson' || level === 'rules')) {
@@ -674,6 +698,53 @@ export class MemoryDb {
     return this.listChangePoints(targetId, 'active')
   }
 
+  // ── P6 树状关联：关联边（link 表，树由边织成） ────────────────────────────
+
+  /** 建/更新一条边（from→to，同 kind 幂等 upsert；diff=树枝差异表达）。 */
+  upsertLink(fromId: string, toId: string, kind: LinkKind, diff: string): void {
+    const now = Date.now()
+    this.p(`INSERT INTO link (from_id, to_id, kind, diff, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(from_id, to_id, kind) DO UPDATE SET diff = excluded.diff, updated_at = excluded.updated_at`).run(
+      fromId,
+      toId,
+      kind,
+      diff,
+      now,
+      now,
+    )
+  }
+
+  /** 删除一条边。 */
+  removeLink(fromId: string, toId: string, kind: LinkKind): boolean {
+    return this.p(`DELETE FROM link WHERE from_id = ? AND to_id = ? AND kind = ?`).run(fromId, toId, kind).changes > 0
+  }
+
+  /** 与某条目相邻的全部边（作为 from 或 to；树注入渲染用）。 */
+  linksOf(id: string): Link[] {
+    const rows = this.p(`SELECT from_id, to_id, kind, diff, created_at, updated_at FROM link WHERE from_id = ? OR to_id = ? ORDER BY updated_at DESC`).all(id, id) as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      from_id: String(r.from_id),
+      to_id: String(r.to_id),
+      kind: String(r.kind) as LinkKind,
+      diff: String(r.diff ?? ''),
+      created_at: Number(r.created_at),
+      updated_at: Number(r.updated_at),
+    }))
+  }
+
+  /** 全量边（体检/调试用）。 */
+  allLinks(): Link[] {
+    const rows = this.p(`SELECT from_id, to_id, kind, diff, created_at, updated_at FROM link ORDER BY updated_at DESC`).all() as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      from_id: String(r.from_id),
+      to_id: String(r.to_id),
+      kind: String(r.kind) as LinkKind,
+      diff: String(r.diff ?? ''),
+      created_at: Number(r.created_at),
+      updated_at: Number(r.updated_at),
+    }))
+  }
+
   // ── P1 语义联想：向量存取（vec 表，id 全局唯一） ─────────────────────────
 
   /** 写入/覆盖一条向量（写入记忆与内容改动时调用）。 */
@@ -725,6 +796,8 @@ export class MemoryDb {
     for (const level of LEVELS) {
       const rows = this.list(level, { status: 'active' })
       for (const r of rows) {
+        // P6 显著性：salience≥2（用户着重强调/强情绪）豁免归档——闪光灯记忆衰减更慢。
+        if (r.salience >= 2) continue
         if (!shouldArchive(
           { level, importance: r.importance, hit_count: r.hit_count, last_accessed_at: r.last_accessed_at, updated_at: r.updated_at },
           now,
@@ -1057,6 +1130,7 @@ export class MemoryDb {
       created_at: Number(r.created_at),
       updated_at: Number(r.updated_at),
       last_accessed_at: r.last_accessed_at == null ? null : Number(r.last_accessed_at),
+      salience: Number(r.salience ?? 1),
       editHistory_infoFrom: r.editHistory_infoFrom == null ? null : String(r.editHistory_infoFrom),
     }
   }

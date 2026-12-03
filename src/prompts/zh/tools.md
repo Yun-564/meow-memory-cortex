@@ -89,3 +89,14 @@
 - memory_changepoint.param.source: 冲突来源（create 用：哪次对话/哪条新事实）。
 - memory_changepoint.param.id: 改动点 id（approve/reject 用，完整 id）。
 - memory_changepoint.param.status: 按状态过滤（list 用：candidate/active/superseded，缺省=全部）。
+
+### memory_link
+
+- memory_link.description: 管理记忆间的显式关联边（树状关联）：把「抽象层（道理/概念/解法）→ 通用部分 → 树枝（实例/变体）」织成树。树枝=通用部分+增删改差异（diff 字段，追加式可追溯）。使用时机：归纳出通用部分后用它把原始记忆挂成树枝（instance/variant 边+diff）；抽象出道理/解法后用 abstract 边指向通用部分。变体推理不做树遍历：检索抽象层注入后现场推理即可。只维护真实存在的边，不臆造。
+- memory_link.param.action: 动作：create=建边（同 from/to/kind 幂等 upsert）；list=列出与某条目相邻的边；remove=删边。
+- memory_link.param.from: 源条目 id（抽象层/通用部分所在条目）。
+- memory_link.param.to: 目标条目 id（实例/树枝所在条目）。
+- memory_link.param.kind: 边类型：abstract=抽象（整棵树升华出的道理/概念/解法）；generalize=通用（从≥3条相似记忆提炼的通用部分）；instance=实例（树枝，无差异）；variant=变体（树枝，带增删改差异）；related=相关（弱关联）。
+- memory_link.param.diff: 差异表达（create 用）：树枝相对通用部分的增删改描述，可为空。
+- memory_link.param.id: 目标条目 id（list 用：列出与该条目相邻的全部边）。
+- memory_update.param.salience: 显著性（P6）：1=普通（默认）；≥2=用户着重强调/强情绪事件（衰减豁免）；不传=不改。

@@ -663,6 +663,22 @@ export function buildHitInjection(
         for (const cp of active) lines.push(`（已生效改动：${cp.component}「${cp.old_value}」→「${cp.new_value}」）`)
       }
     } catch { /* 改动点读取失败不影响命中注入 */ }
+    // P6：树关系附在原文后（树枝带通用部分/抽象层上下文；通用部分带树枝概览）。
+    try {
+      const links = db.linksOf(h.id)
+      if (links.length > 0) {
+        const notes: string[] = []
+        for (const l of links.slice(0, 3)) {
+          const otherId = l.from_id === h.id ? l.to_id : l.from_id
+          const other = db.findById(otherId)
+          if (!other) continue
+          const dir = l.from_id === h.id ? '→' : '←'
+          const head = other.row.content.replace(/\s+/g, ' ').trim().slice(0, 40)
+          notes.push(`${l.kind}${dir}[${other.level}] ${head}${l.diff ? `（差异：${l.diff.slice(0, 60)}）` : ''}`)
+        }
+        if (notes.length > 0) lines.push(`（树：${notes.join('；')}）`)
+      }
+    } catch { /* 关联边读取失败不影响命中注入 */ }
     lines.push('')
   }
   lines.push(lbl('inject.boundary')) // #115：命中块同样贴在用户消息前，同款边界

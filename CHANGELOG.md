@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.39.0-cortex-p6 (2026-12-03) — fork of meow-memory
+
+### 新增：P6 树状关联 + 关联边（RFC 二版 §7.5 情景记忆结构化）
+
+- 新增 `src/link.ts` + `link` 表：显式关联边（from_id/to_id/kind/diff，PRIMARY KEY 幂等 upsert），树=抽象层（abstract）→通用部分（generalize）→树枝（instance/variant+增删改差异 diff）；关联边把"每次现算的相似度"沉淀为"存出来的路径"。
+- 新工具 `memory_link`（create/list/remove，五种边类型 abstract/generalize/instance/variant/related），三语文案。
+- 命中注入与 memory_search 结果自动附带**树关系**（树枝带通用部分/抽象层上下文+差异；通用部分带树枝概览）。
+- dream 归纳轮树化：dream-consolidate.md ×3 增加织树要求（规律→典型事例 generalize 边；规律→其余成员 variant 边+diff；可升华出道理/概念/解法时 abstract 边；变体现场推理不遍历树）。
+- 显著性 `salience` 字段（七层表+upgrade 补列，默认 1）：≥2=用户着重强调/强情绪（decaySweep 豁免归档）；memory_update 新增 salience 参数。
+- 测试：`tests/link.test.mjs` 12 项（CRUD/幂等/diff 更新/移除/显著性豁免）；主套件 677 项（工具计数断言更新为 10）；其余套件全绿。
+
 ## v0.38.0-cortex-p4 (2026-11-28) — fork of meow-memory
 
 ### 新增：P4 persona 蒸馏（RFC-001 改造五·行为改变近路 / 睡眠期皮层转移）

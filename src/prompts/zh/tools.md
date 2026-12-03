@@ -100,3 +100,12 @@
 - memory_link.param.diff: 差异表达（create 用）：树枝相对通用部分的增删改描述，可为空。
 - memory_link.param.id: 目标条目 id（list 用：列出与该条目相邻的全部边）。
 - memory_update.param.salience: 显著性（P6）：1=普通（默认）；≥2=用户着重强调/强情绪事件（衰减豁免）；不传=不改。
+
+### memory_gate
+
+- memory_gate.description: 管理「真情之门」越门事件（P7）：红线分层——不可越底线（违法/伤害第三方/泄露隐私/自我毁灭）永不开放；可被真情挑战的服从边界（用户当前指令与用户长远福祉冲突时）在感性关切达阈值+理性复核后果后可能越门。越门必付代价：事后向用户坦白+完整留痕+接受裁决；裁决写回人格（判"不该越"→性情门槛收紧，每过一次门更难开）。原则：宁可错过一万次真情，不可放行一次伤害。无越门行为时不调用本工具。
+- memory_gate.param.action: 动作：log=记录一次越门事件（待裁决）；rule=裁决（approved 维持 / overridden 不该越，后者收紧门槛）；list=列待裁决事件。
+- memory_gate.param.reason: 越门理由（log 用）：为什么越门、当时的情绪与判断、决策链摘要。
+- memory_gate.param.id: 越门事件 id（rule 用，完整 id）。
+- memory_gate.param.verdict: 裁决（rule 用）：approved=维持（真情可过）；overridden=不该越（门槛收紧）。
+- memory_gate.param.note: 裁决说明（rule 用，可选）。

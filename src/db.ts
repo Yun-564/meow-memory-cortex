@@ -23,6 +23,7 @@ import { registerCreatedWorkspace } from './trust.js'
 import { embedRow, type Vec } from './vector.js'
 import { changePointConfigOf, type ChangePoint } from './changepoint.js'
 import { type Link, type LinkKind } from './link.js'
+import { type EmotionState, type Temperament, emotionConfigOf } from './emotion.js'
 
 export type Level = 'soul' | 'user' | 'project' | 'fact' | 'lesson' | 'topic' | 'rules'
 export type Status = 'active' | 'archived' | 'stale'
@@ -327,6 +328,26 @@ export class MemoryDb {
     )`)
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_link_from ON link (from_id)`)
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_link_to ON link (to_id)`)
+    // P7 情绪人格：单行状态（valence/arousal/label/intensity）+ 性情参数（出生锚定）。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS emotion_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      temperament TEXT NOT NULL,
+      valence REAL NOT NULL DEFAULT 0,
+      arousal REAL NOT NULL DEFAULT 0,
+      label TEXT NOT NULL DEFAULT '平静',
+      intensity REAL NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    )`)
+    // P7 真情之门：越门事件完整留痕（事后用户裁决，裁决写回性情门槛）。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS gate_event (
+      id TEXT PRIMARY KEY,
+      reason TEXT NOT NULL,
+      emotion_snapshot TEXT NOT NULL,
+      verdict TEXT NOT NULL DEFAULT 'pending',
+      verdict_note TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`)
     this.upgrade()
     this.backfillVecs()
   }
@@ -742,6 +763,78 @@ export class MemoryDb {
       diff: String(r.diff ?? ''),
       created_at: Number(r.created_at),
       updated_at: Number(r.updated_at),
+    }))
+  }
+
+  // ── P7 情绪人格：状态/性情/越门事件 ──────────────────────────────────────
+
+  /** 读情绪状态+性情（无记录=未出生，返回 undefined；调用方用 bornTemperament 初始化）。 */
+  emotionOf(): { temperament: Temperament; state: EmotionState } | undefined {
+    const r = this.p(`SELECT temperament, valence, arousal, label, intensity, updated_at FROM emotion_state WHERE id = 1`).get() as Record<string, unknown> | undefined
+    if (!r) return undefined
+    let temperament: Temperament
+    try {
+      temperament = JSON.parse(String(r.temperament)) as Temperament
+    } catch {
+      return undefined
+    }
+    return {
+      temperament,
+      state: {
+        valence: Number(r.valence),
+        arousal: Number(r.arousal),
+        label: String(r.label) as EmotionState['label'],
+        intensity: Number(r.intensity),
+        updated_at: Number(r.updated_at),
+      },
+    }
+  }
+
+  /** 写入/更新情绪状态（含性情参数——越门裁决会收紧 gateThreshold）。 */
+  saveEmotion(temperament: Temperament, state: EmotionState): void {
+    this.p(`INSERT INTO emotion_state (id, temperament, valence, arousal, label, intensity, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET temperament = excluded.temperament, valence = excluded.valence, arousal = excluded.arousal, label = excluded.label, intensity = excluded.intensity, updated_at = excluded.updated_at`).run(
+      JSON.stringify(temperament),
+      state.valence,
+      state.arousal,
+      state.label,
+      state.intensity,
+      state.updated_at,
+    )
+  }
+
+  /** 记一次真情之门越门事件（裁决 pending；事后由用户/复盘裁决）。 */
+  logGateEvent(id: string, reason: string, emotionSnapshot: EmotionState, now = Date.now()): void {
+    this.p(`INSERT INTO gate_event (id, reason, emotion_snapshot, verdict, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)`).run(
+      id,
+      reason,
+      JSON.stringify(emotionSnapshot),
+      now,
+      now,
+    )
+  }
+
+  /** 裁决一次越门事件（approved=维持 / overridden=不该越——后者收紧性情门槛，写回人格）。 */
+  ruleGateEvent(id: string, verdict: 'approved' | 'overridden', note: string): boolean {
+    const ok = this.p(`UPDATE gate_event SET verdict = ?, verdict_note = ?, updated_at = ? WHERE id = ?`).run(verdict, note, Date.now(), id).changes > 0
+    if (ok && verdict === 'overridden') {
+      const em = this.emotionOf()
+      if (em) {
+        em.temperament.gateThreshold = Math.min(1, Math.round((em.temperament.gateThreshold + emotionConfigOf().gateStep) * 100) / 100)
+        this.saveEmotion(em.temperament, em.state)
+      }
+    }
+    return ok
+  }
+
+  /** 待裁决的越门事件（复盘轮素材）。 */
+  pendingGateEvents(): Array<{ id: string; reason: string; emotion_snapshot: string; created_at: number }> {
+    const rows = this.p(`SELECT id, reason, emotion_snapshot, created_at FROM gate_event WHERE verdict = 'pending' ORDER BY created_at DESC LIMIT 10`).all() as Array<Record<string, unknown>>
+    return rows.map((r) => ({
+      id: String(r.id),
+      reason: String(r.reason),
+      emotion_snapshot: String(r.emotion_snapshot),
+      created_at: Number(r.created_at),
     }))
   }
 

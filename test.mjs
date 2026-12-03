@@ -239,7 +239,7 @@ check('update by prefix', db.update('topic', topicId.slice(0, 8), { status: 'act
   mod.registerMemoryTools((t) => without.push(t), '.dsh-meow')
   const rememberOff = without.find((t) => t.name === 'memory_remember')
   check('privacy: off（默认）→ 描述不含红线句', !String(rememberOff?.description ?? '').includes('隐私红线'))
-  check('privacy: off → 工具注册数不变（opts 兼容旧两参调用）', without.length === 9)
+  check('privacy: off → 工具注册数不变（opts 兼容旧两参调用）', without.length === 10)
 }
 
 // ── dream v2 数据层：时间前缀 id / 新列 / status 检索语义 / windows ────────
@@ -1420,7 +1420,7 @@ function makeCtx(subagents) {
 
 const { ctx, tools, handlers } = makeCtx()
 await applyGateOff(ctx, { enabled: true, projectDir: '.dsh-meow', promptLang: 'zh' })
-check('ten tools registered', tools.length === 10 && ['memory_remember', 'memory_search', 'memory_find_similar', 'memory_read', 'memory_update', 'memory_dream', 'memory_project', 'memory_home', 'memory_changepoint', 'memory_link']
+check('eleven tools registered', tools.length === 11 && ['memory_remember', 'memory_search', 'memory_find_similar', 'memory_read', 'memory_update', 'memory_dream', 'memory_project', 'memory_home', 'memory_changepoint', 'memory_link', 'memory_gate']
   .every((name) => tools.some((t) => t.name === name)), `got ${tools.map((t) => t.name).join(',')}`)
 
 // memory_home 工具：查询 / 非法 target 防误切 / 合法切换（走 switchHomeDir 真链路）
@@ -2830,7 +2830,7 @@ setPromptLang('zh')
 // ③ 未被 user 层覆盖的字段仍按 patch 层跑（user 层是字段级覆盖、不是整层替换）
 const sc3 = makeSettingsCtx({ promptLang: 'zh' })
 await applyGateOff(sc3.ctx, { enabled: true, projectDir: '.dsh-meow', hitTopK: 9 })
-check('issue#21 未被 user 层覆盖的字段仍走 patch（工具照常注册）', sc3.tools.length === 10, `got ${sc3.tools.length}`)
+check('issue#21 未被 user 层覆盖的字段仍走 patch（工具照常注册）', sc3.tools.length === 11, `got ${sc3.tools.length}`)
 
 // ── 0.1.7 宿主盲区补丁：describe 值冻结修正 + homeDirPresets 注入 + write 热切换 ──
 // 0.1.7 的 SettingsForms.write 只落盘从不重载 entry：describe 的 value 冻结在启动值、

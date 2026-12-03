@@ -100,3 +100,12 @@
 - memory_link.param.diff: Diff expression (for create): how this branch adds/removes/modifies relative to the generalized part; may be empty.
 - memory_link.param.id: Target entry id (for list: list all edges adjacent to it).
 - memory_update.param.salience: Salience (P6): 1 = normal (default); >=2 = explicitly emphasized by the user / emotionally strong event (exempt from decay); omit = leave unchanged.
+
+### memory_gate
+
+- memory_gate.description: Manage "gate of true feeling" (真情之门) crossing events (P7): red lines are layered — never-crossable bottom lines (breaking law / harming third parties / leaking privacy / self-destruction) are permanently closed; the deference boundary that true feeling may challenge (when the user's current instruction conflicts with the user's long-term wellbeing) may be crossed only when emotional concern reaches threshold AND the rational channel verifies the consequences. Crossing always costs: confess to the user afterwards + full trace + accept the verdict; the verdict writes back into the personality (ruled "should not have crossed" → the temperament gate tightens, each crossing makes the next harder). Principle: rather miss ten thousand true feelings than let one harm through. Do not call this tool when no crossing happened.
+- memory_gate.param.action: Action: log = record a crossing event (pending verdict); rule = rule on it (approved = keep / overridden = should not have crossed, which tightens the gate); list = list pending events.
+- memory_gate.param.reason: Crossing reason (for log): why it crossed, the emotion and judgment at the time, a summary of the decision chain.
+- memory_gate.param.id: Crossing event id (for rule; full id).
+- memory_gate.param.verdict: Verdict (for rule): approved = keep (true feeling may pass); overridden = should not have crossed (gate tightens).
+- memory_gate.param.note: Verdict note (for rule; optional).

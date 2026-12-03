@@ -56,6 +56,7 @@ import {
 import { CONSOLIDATE_DEFAULTS, type ConsolidateConfig } from './cluster.js'
 import { CHANGEPOINT_DEFAULTS, setChangePointGetter, type ChangePointConfig } from './changepoint.js'
 import { PERSONA_DEFAULTS, setPersonaGetter, type PersonaConfig } from './persona.js'
+import { EMOTION_DEFAULTS, applyAppraisal, appraise, behaviorModulation, bornTemperament, setEmotionGetter, type EmotionConfig, type EmotionLabel } from './emotion.js'
 import { buildHitInjection, buildInjection, buildReinjection, clearReinjectPending, isReinjectPending, markAccessed, markReinjectPending, markSearched, readProjectQueried, readSeen, readInjected, releaseSeen } from './inject.js'
 import { migrateLegacy } from './migrate.js'
 import { buildReflectMessage, consecutiveToolSteps, PLUGIN_SOURCE, REFLECT_MARKER, scanTurn } from './reflect.js'
@@ -359,6 +360,19 @@ const config = z.object({
       maxChars: z.number().min(100).max(2000).default(400),
     })
     .default({}),
+  /** P7 双通道判断+情绪人格+真情之门（情绪状态 OCC 评价驱动，向性情基线衰减）。 */
+  emotion: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** 情绪衰减半衰期（小时）。 */
+      halfLifeHours: z.number().min(1).max(720).default(6),
+      /** 单轮评价强度上限。 */
+      maxIntensity: z.number().min(0.1).max(2).default(1),
+      /** 真情之门默认门槛与每过一门的收紧步长。 */
+      gateDefault: z.number().min(0.1).max(1).default(0.6),
+      gateStep: z.number().min(0.01).max(0.5).default(0.15),
+    })
+    .default({}),
   /** 整理任务的模型（可选换模型）。反思/梦境永远在主窗口执行（steer）——配置了
    *  model 时仅在这两类轮的请求上经 agent/request waterfall 覆盖 provider/model，
    *  轮次结束自动换回主模型；不再提供"独立执行"开关（v0.24 移除）。 */
@@ -521,6 +535,14 @@ export function validateConfigUserLayer(value: unknown): void {
       if (pv[k] !== undefined && typeof pv[k] !== 'number') throw new Error(`persona.${k} 必须是数字`)
     }
   }
+  if (v.emotion !== undefined) {
+    if (v.emotion === null || typeof v.emotion !== 'object' || Array.isArray(v.emotion)) throw new Error('emotion 必须是对象')
+    const ev = v.emotion as Record<string, unknown>
+    if (ev.enabled !== undefined && typeof ev.enabled !== 'boolean') throw new Error('emotion.enabled 必须是布尔值')
+    for (const k of ['halfLifeHours', 'maxIntensity', 'gateDefault', 'gateStep'] as const) {
+      if (ev[k] !== undefined && typeof ev[k] !== 'number') throw new Error(`emotion.${k} 必须是数字`)
+    }
+  }
 }
 
 /** Read a legacy config object or the current Host's root volatile reference. */
@@ -542,7 +564,7 @@ export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> |
   if (user === undefined || user === null || typeof user !== 'object') return patch
   const base = (typeof patch === 'object' && patch !== null ? { ...(patch as Record<string, unknown>) } : {}) as Record<string, unknown>
   for (const [key, value] of Object.entries(user)) {
-    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint' || key === 'persona') {
+    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint' || key === 'persona' || key === 'emotion') {
       // 子对象浅合并：用户只改一个子字段不丢 patch 里的其余键
       const pv = (base[key] ?? {}) as Record<string, unknown>
       const uv = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
@@ -582,6 +604,8 @@ interface ResolvedConfig {
   changepoint: ChangePointConfig
   /** P4 persona 蒸馏：dream 收集轮消费（睡眠期皮层转移）。 */
   persona: PersonaConfig
+  /** P7 情绪人格：pre-step 评价/注入消费 + 真情之门。 */
+  emotion: EmotionConfig
   /** 隐私倾向：注册期消费（工具描述拼接）。 */
   privacy: { enabled: boolean }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
@@ -599,6 +623,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const cs = (c.consolidate ?? {}) as Partial<ConsolidateConfig>
   const cp = (c.changepoint ?? {}) as Partial<ChangePointConfig>
   const pr = (c.persona ?? {}) as Partial<PersonaConfig>
+  const em = (c.emotion ?? {}) as Partial<EmotionConfig>
   return {
     enabled: c.enabled ?? true,
     projectDir: c.projectDir ?? '.dsh-meow',
@@ -669,6 +694,13 @@ function resolveConfig(config: unknown): ResolvedConfig {
       enabled: pr.enabled ?? PERSONA_DEFAULTS.enabled,
       minIntervalDays: typeof pr.minIntervalDays === 'number' && Number.isFinite(pr.minIntervalDays) && pr.minIntervalDays >= 1 ? Math.round(pr.minIntervalDays) : PERSONA_DEFAULTS.minIntervalDays,
       maxChars: typeof pr.maxChars === 'number' && Number.isFinite(pr.maxChars) && pr.maxChars >= 100 ? Math.round(pr.maxChars) : PERSONA_DEFAULTS.maxChars,
+    },
+    emotion: {
+      enabled: em.enabled ?? EMOTION_DEFAULTS.enabled,
+      halfLifeHours: typeof em.halfLifeHours === 'number' && Number.isFinite(em.halfLifeHours) && em.halfLifeHours >= 1 ? em.halfLifeHours : EMOTION_DEFAULTS.halfLifeHours,
+      maxIntensity: typeof em.maxIntensity === 'number' && Number.isFinite(em.maxIntensity) && em.maxIntensity >= 0.1 ? em.maxIntensity : EMOTION_DEFAULTS.maxIntensity,
+      gateDefault: typeof em.gateDefault === 'number' && Number.isFinite(em.gateDefault) && em.gateDefault >= 0.1 ? em.gateDefault : EMOTION_DEFAULTS.gateDefault,
+      gateStep: typeof em.gateStep === 'number' && Number.isFinite(em.gateStep) && em.gateStep >= 0.01 ? em.gateStep : EMOTION_DEFAULTS.gateStep,
     },
     privacy: {
       enabled: pv.enabled ?? false,
@@ -1382,6 +1414,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   setConsolidateGetter(() => resolved.consolidate) // P2 归纳配置活读取（dream 各入口共用）
   setChangePointGetter(() => resolved.changepoint) // P3 再巩固配置活读取（工具与复现推进共用）
   setPersonaGetter(() => resolved.persona) // P4 persona 蒸馏配置活读取（dream 收集轮）
+  setEmotionGetter(() => resolved.emotion) // P7 情绪人格配置活读取（pre-step 评价/注入）
   if (sourceWaitArmed && settingsGet === undefined) {
     ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
   }
@@ -1839,6 +1872,8 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
     // 命中链路（从第二条用户消息起）：每条含真实用户消息的请求都跑关键词检索命中
     // （top-K）。工具轮/子步骤的请求消息不含真实用户消息 → 不触发；
     // 命中 id 记入已见，不再重复。
+    /** P7 情绪评价去重表：sid → 最近一次已处理用户消息 id（同 turn 多 pre-step 只评一次）。 */
+    const emotionProcessed = new Map<string, string>()
     if (ws) {
       const lastUser = [...decision.messages].reverse().find((m: { source?: { kind?: string } }) => m.source?.kind === 'user')
       if (lastUser !== undefined) {
@@ -1847,6 +1882,36 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           .map((b: { text?: string }) => b.text ?? '')
           .join(' ')
         const db = getDb(ws, resolved.projectDir)
+        // P7 情绪人格：每条真实用户消息做一次 OCC 评价 + 情绪行注入。同一 turn 内
+        // 多个 pre-step 重复出现同一条用户消息（同 id）——只处理第一次，避免重复
+        // 评价/重复注入（与命中链路的 seen 去重语义对齐）。
+        let emotionLine: string | null = null
+        const userMsgId = typeof lastUser.id === 'string' ? lastUser.id : text
+        const emotionLast = emotionProcessed.get(sid)
+        if (resolved.emotion.enabled && emotionLast !== userMsgId) {
+          emotionProcessed.set(sid, userMsgId)
+          if (emotionProcessed.size > 512) {
+            const firstKey = emotionProcessed.keys().next().value as string | undefined
+            if (firstKey !== undefined) emotionProcessed.delete(firstKey)
+          }
+          try {
+            const em = db.emotionOf()
+            const temperament = em?.temperament ?? bornTemperament()
+            const state = em?.state ?? { valence: 0, arousal: 0, label: '平静' as EmotionLabel, intensity: 0, updated_at: Date.now() }
+            const ap = appraise(text, resolved.emotion)
+            const next = applyAppraisal(state, temperament, resolved.emotion, ap, Date.now())
+            db.saveEmotion(temperament, next)
+            // 注入门控：只有"有情绪事件"或"情绪显著非中性"才注入（平静状态零开销，
+            // 与命中链路的零开销放行契约一致）。
+            if (ap.label !== null || next.intensity >= 0.3) {
+              const mods = behaviorModulation(next, temperament)
+              emotionLine = `【情绪】${next.label}（效价 ${next.valence.toFixed(2)} / 唤醒 ${next.arousal.toFixed(2)} / 强度 ${next.intensity.toFixed(2)}）——行为调制：${mods.join('；')}。情绪为内部状态参考，是否表露与如何表达由你自决。`
+              if (ap.label === '警惕') {
+                emotionLine += '\n【双通道判断】本条消息触发警觉信号：理性通道核查事实/逻辑/与记忆库一致性（可查 memory_search 取证）；感性通道核查情绪立场与安全。红线优先于一切情绪表现。'
+              }
+            }
+          } catch { /* 情绪链路失败不影响注入 */ }
+        }
         const hit = buildHitInjection(db, ws, sid, text, {
           hitTopK: resolved.hitTopK,
           titleMax: resolved.titleMax,
@@ -1854,11 +1919,12 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
           semantic: resolved.semantic,
         }, resolved.projectDir)
         try {
-          appendFileSync(join(ws, resolved.projectDir, 'dream-debug.log'), `[${new Date().toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? 'null' : 'yes'}\n`)
+          appendFileSync(join(ws, resolved.projectDir, 'dream-debug.log'), `[${new Date().toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? 'null' : 'yes'}${emotionLine !== null ? ' emo=yes' : ''}\n`)
         } catch { /* 日志失败不阻塞 */ }
-        if (hit !== null) {
+        if (hit !== null || emotionLine !== null) {
+          const body = [hit?.text, emotionLine].filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n\n')
           const rewritten = [...decision.messages]
-          rewritten.splice(rewritten.indexOf(lastUser), 0, createMemorySnapshotMessage(hit.text, { kind: 'hit', ids: hit.injectedIds }))
+          rewritten.splice(rewritten.indexOf(lastUser), 0, createMemorySnapshotMessage(body, { kind: 'hit', ids: hit?.injectedIds ?? [] }))
           return { ...decision, messages: rewritten }
         }
       }
@@ -2532,6 +2598,7 @@ export { CONSOLIDATE_DEFAULTS, clusterCandidates, type ConsolidateConfig, type C
 export { CHANGEPOINT_DEFAULTS, changePointAllowed, advanceStatus, changePointConfigOf, setChangePointGetter, type ChangePointConfig, type ChangePointStatus, type ChangePoint } from './changepoint.js'
 export { PERSONA_DEFAULTS, findPersona, personaDue, collectPersona, personaConfigOf, setPersonaGetter, type PersonaConfig, type PersonaMaterial } from './persona.js'
 export { LINK_KINDS, LINK_KIND_CN, type Link, type LinkKind } from './link.js'
+export { EMOTION_DEFAULTS, bornTemperament, appraise, decayEmotion, applyAppraisal, behaviorModulation, emotionConfigOf, setEmotionGetter, clamp, type EmotionConfig, type EmotionState, type EmotionLabel, type Temperament } from './emotion.js'
 export { fillTemplate, keyedValue, resolveSlotText, setPromptLang, getPromptLang, DEFAULT_LANG, SLOTS } from './prompt-loader.js'
 export { DEFAULT_HOME_DIR, activeHomeDir, setActiveHomeDir, dshHomeDir, pluginRootDir, homeDirPresets, resolveHomeDir, switchHomeDir, type HomeDirSwitch } from './home-dir.js'
 export { setMemoryToolGate, registerMemoryTools } from './tools.js'

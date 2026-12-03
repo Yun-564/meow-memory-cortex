@@ -12,7 +12,7 @@ import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { appendFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { findSimilar, search, tokenize, type RankedHit } from './bm25.js'
-import { getDb, getDreamWorkspace, globalProjectMarker, isGlobalProject, projectCovers, projectLabel, projectList, relativeTime, type Level, LEVELS, type MemoryPatch, type MemoryRow, type ProjectSubcategory, PROJECT_SUBCATEGORIES } from './db.js'
+import { getDb, getDreamWorkspace, globalProjectMarker, isGlobalProject, projectCovers, projectLabel, projectList, relativeTime, newId, type Level, LEVELS, type MemoryPatch, type MemoryRow, type ProjectSubcategory, PROJECT_SUBCATEGORIES } from './db.js'
 import { fillTemplate, keyedValue } from './prompt-loader.js'
 import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './home-dir.js'
 import { REFLECT_MARKER } from './reflect.js'
@@ -20,6 +20,7 @@ import { DREAM_MARKER } from './dream.js'
 import { cosine, embed, rrf } from './vector.js'
 import { changePointConfigOf, type ChangePoint } from './changepoint.js'
 import { type LinkKind } from './link.js'
+import { emotionConfigOf, type EmotionLabel } from './emotion.js'
 
 /** tools.md 键值取用（prompt 文案外置 v0.19.0）：缺键时 keyedValue throw。 */
 const T = (key: string): string => keyedValue('tools', key)
@@ -1119,6 +1120,87 @@ function homeTool(): ToolDefinition {
   }
 }
 
+function gateTool(dir: string): ToolDefinition {
+  return {
+    name: 'memory_gate',
+    description: T('memory_gate.description'),
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: { type: 'string', description: T('memory_gate.param.action'), enum: ['log', 'rule', 'list'] },
+        reason: { type: 'string', description: T('memory_gate.param.reason') },
+        id: { type: 'string', description: T('memory_gate.param.id') },
+        verdict: { type: 'string', description: T('memory_gate.param.verdict'), enum: ['approved', 'overridden'] },
+        note: { type: 'string', description: T('memory_gate.param.note') },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['ok', 'note'],
+        properties: {
+          ok: { type: 'boolean' },
+          note: { type: 'string' },
+          events: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'reason', 'verdict'],
+              properties: {
+                id: { type: 'string' },
+                reason: { type: 'string' },
+                verdict: { type: 'string' },
+                verdict_note: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => {
+        const v = value as { ok?: boolean; note?: string; events?: Array<Record<string, unknown>> }
+        return [{
+          type: 'text' as const,
+          text: `${v.ok === true ? '✅' : '⚠️'} ${String(v.note ?? '')}${(v.events ?? []).map((e) => `\n- [${String(e.verdict)}] ${String(e.id).slice(0, 12)}：${String(e.reason).slice(0, 60)}`).join('')}`,
+        }]
+      },
+    },
+    async execute(args: unknown, exec: ToolRunContext) {
+      refuseOrThrow('write', exec)
+      const parsed = args as { action?: unknown; reason?: unknown; id?: unknown; verdict?: unknown; note?: unknown }
+      const action = typeof parsed.action === 'string' ? parsed.action.trim() : ''
+      if (!action) throw new Error('memory_gate: action 不能为空')
+      const workspace = workspaceOf(exec)
+      if (!workspace) throw new Error('memory_gate: 无法确定工作区（会话无 cwd）——记忆工具需在有工作区 cwd 的会话内调用，外部/无会话调用链不受支持（#94）')
+      const db = getDb(workspace, dir)
+      if (action === 'list') {
+        const events = db.pendingGateEvents()
+        return { ok: true, note: `待裁决越门事件 ${events.length} 条`, events: events.map((e) => ({ id: e.id, reason: e.reason, verdict: 'pending' })) }
+      }
+      if (action === 'rule') {
+        const id = typeof parsed.id === 'string' ? parsed.id.trim() : ''
+        const verdict = typeof parsed.verdict === 'string' ? parsed.verdict.trim() : ''
+        const note = typeof parsed.note === 'string' ? parsed.note.trim() : ''
+        if (!id || !['approved', 'overridden'].includes(verdict)) throw new Error('memory_gate: rule 需要 id 和 verdict（approved/overridden）')
+        const ok = db.ruleGateEvent(id, verdict as 'approved' | 'overridden', note)
+        if (!ok) throw new Error(`memory_gate: 未找到越门事件 ${id.slice(0, 12)}`)
+        // 裁决写回人格已在 db.ruleGateEvent 内完成（判"不该越"→ 性情门槛收紧）。
+        return { ok: true, note: verdict === 'approved' ? '裁决：维持（真情可过）' : '裁决：不该越——性情门槛已收紧，原记忆保持可追溯' }
+      }
+      const reason = typeof parsed.reason === 'string' ? parsed.reason.trim() : ''
+      if (!reason) throw new Error('memory_gate: log 需要 reason（越门理由与决策链摘要）')
+      const em = db.emotionOf()
+      const snap = em?.state ?? { valence: 0, arousal: 0, label: '平静' as const, intensity: 0, updated_at: Date.now() }
+      const id = newId(Date.now())
+      db.logGateEvent(id, reason, snap)
+      return { ok: true, note: '越门事件已记录（待裁决）——事后向用户坦白并接受裁决，裁决将写回人格', events: [{ id, reason, verdict: 'pending' }] }
+    },
+  }
+}
+
 function linkTool(dir: string): ToolDefinition {
   return {
     name: 'memory_link',
@@ -1312,4 +1394,5 @@ export function registerMemoryTools(
   register(homeTool())
   register(changePointTool(dir))
   register(linkTool(dir))
+  register(gateTool(dir))
 }

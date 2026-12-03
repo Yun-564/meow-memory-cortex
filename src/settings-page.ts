@@ -156,6 +156,16 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    title: 'settings.group.emotion',
+    fields: [
+      { key: 'enabled', sub: 'emotion', label: 'settings.field.emotionEnabled.label', type: 'bool', hint: 'settings.field.emotionEnabled.hint' },
+      { key: 'halfLifeHours', sub: 'emotion', label: 'settings.field.emotion.halfLifeHours.label', type: 'num', hint: 'settings.field.emotion.halfLifeHours.hint' },
+      { key: 'maxIntensity', sub: 'emotion', label: 'settings.field.emotion.maxIntensity.label', type: 'num', hint: 'settings.field.emotion.maxIntensity.hint' },
+      { key: 'gateDefault', sub: 'emotion', label: 'settings.field.emotion.gateDefault.label', type: 'num', hint: 'settings.field.emotion.gateDefault.hint' },
+      { key: 'gateStep', sub: 'emotion', label: 'settings.field.emotion.gateStep.label', type: 'num', hint: 'settings.field.emotion.gateStep.hint' },
+    ],
+  },
+  {
     title: 'settings.group.delegate',
     fields: [
       { key: 'model', sub: 'delegate', label: 'settings.field.delegateModel.label', type: 'str', hint: 'settings.field.delegateModel.hint', placeholder: 'settings.field.delegateModel.placeholder' },

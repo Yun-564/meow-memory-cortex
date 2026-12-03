@@ -92,6 +92,15 @@ export const CONFIG_DEFAULTS = {
     minIntervalDays: 7,
     maxChars: 400,
   },
+  /** P7 双通道判断+情绪人格+真情之门：halfLifeHours=情绪衰减半衰期（小时）；
+   *  gateDefault/gateStep=真情之门默认门槛与每过一门的收紧步长（性情出生锚定优先）。 */
+  emotion: {
+    enabled: true,
+    halfLifeHours: 6,
+    maxIntensity: 1,
+    gateDefault: 0.6,
+    gateStep: 0.15,
+  },
   /** 隐私倾向（默认关=记忆如实记录）：开启后 memory_remember / memory_update 的
    *  工具描述追加「不记录敏感信息」红线句（prompt 级约束，非写入闸门）。 */
   privacy: { enabled: false },

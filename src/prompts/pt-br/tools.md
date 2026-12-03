@@ -100,3 +100,12 @@
 - memory_link.param.diff: Expressão de diff (para create): como este galho adiciona/remove/modifica em relação à parte generalizada; pode ser vazio.
 - memory_link.param.id: Id da entrada de destino (para list: listar todas as arestas adjacentes a ela).
 - memory_update.param.salience: Saliência (P6): 1 = normal (padrão); >=2 = enfatizado explicitamente pelo usuário / evento emocionalmente forte (isento de decaimento); omitir = não alterar.
+
+### memory_gate
+
+- memory_gate.description: Gerencia eventos de cruzamento do "portão do sentimento verdadeiro" (真情之门) (P7): as linhas vermelhas são em camadas — as linhas de base nunca cruzadas (violar a lei / ferir terceiros / vazar privacidade / autodestruição) ficam permanentemente fechadas; a fronteira de deferência que o sentimento verdadeiro pode desafiar (quando a instrução atual do usuário conflita com o bem-estar de longo prazo do usuário) só pode ser cruzada quando a preocupação emocional atinge o limiar E o canal racional verifica as consequências. Cruzar sempre custa: confessar ao usuário depois + rastro completo + aceitar o veredito; o veredito volta para a personalidade (julgado "não deveria ter cruzado" → o portão do temperamento aperta, cada cruzamento dificulta o próximo). Princípio: antes perder dez mil sentimentos verdadeiros do que deixar um dano passar. Não chame esta ferramenta quando nenhum cruzamento ocorreu.
+- memory_gate.param.action: Ação: log = registrar um evento de cruzamento (veredito pendente); rule = julgar (approved = manter / overridden = não deveria ter cruzado, o que aperta o portão); list = listar eventos pendentes.
+- memory_gate.param.reason: Motivo do cruzamento (para log): por que cruzou, a emoção e o julgamento no momento, um resumo da cadeia de decisão.
+- memory_gate.param.id: Id do evento de cruzamento (para rule; id completo).
+- memory_gate.param.verdict: Veredito (para rule): approved = manter (o sentimento verdadeiro pode passar); overridden = não deveria ter cruzado (o portão aperta).
+- memory_gate.param.note: Nota do veredito (para rule; opcional).

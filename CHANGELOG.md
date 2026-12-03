@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.40.0-cortex-p7 (2026-12-03) — fork of meow-memory
+
+### 新增：P7 双通道判断 + 情绪人格 + 真情之门（RFC 二版 §7.6 自我架构）
+
+- 新增 `src/emotion.ts`：出生随机数锚定性情参数（xorshift32 同种子可复现：valenceBias/arousalBias/expressiveness/gateThreshold）、OCC 规则评价器（夸奖→高兴/纠正→愧疚/批评→沮丧/红线话题→警惕）、情绪半衰期衰减回归基线、行为调制建议、真情之门门槛收紧。
+- `emotion_state` 单行表 + `gate_event` 越门记录表：每条真实用户消息做一次评价（同 turn 多 pre-step 按消息 id 去重），情绪行注入带门控（有情绪事件或强度≥0.3 才注入，平静零开销）；警觉信号附双通道判断提示。
+- 新工具 `memory_gate`（log/rule/list，三语）：越门留痕（理由+情绪快照+待裁决）→ 用户裁决 approved/overridden；**overridden 写回人格**（性情门槛按 gateStep 收紧，每过一次门更难开）。
+- 配置 `emotion` 组（enabled/halfLifeHours/maxIntensity/gateDefault/gateStep）+ 设置页「情绪人格与真情之门（P7）」+ 三语包（check-lang 14 槽位对齐）。
+- 测试：`tests/emotion.test.mjs` 23 项（锚定可复现/评价器/衰减/裁剪/调制/状态存取/越门裁决收紧）；主套件 677 项（工具计数断言更新为 11）；其余套件全绿。
+
 ## v0.39.0-cortex-p6 (2026-12-03) — fork of meow-memory
 
 ### 新增：P6 树状关联 + 关联边（RFC 二版 §7.5 情景记忆结构化）

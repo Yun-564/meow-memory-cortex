@@ -5,6 +5,31 @@
 | [中文](README.md) | [English](README.en.md) | [Português (BR)](README.pt-br.md) | [MIT License](LICENSE) |
 | :---: | :---: | :---: | :---: |
 
+## 🌱 这是什么
+
+**meow-memory-cortex** 是给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的跨会话记忆插件，目标是让 AI 的记忆**像人一样工作**：
+
+| 改造 | 一句话说明 | 对应人脑机制 |
+|---|---|---|
+| P0 渐变遗忘 | 分层 τ 激活度衰减，越用越亮、不用归档 | 艾宾浩斯遗忘曲线 |
+| P1 语义联想 | 零依赖 tf 向量 + BM25 + RRF 混合检索，每消息联想命中 | 内容寻址记忆 |
+| P2 自动归纳 | 睡眠期聚类出"规律-事例-笔记"三层，外置大脑三查 | 互补学习系统（CLS） |
+| P3 再巩固带追溯 | 冲突时追加组件级改动点，原记忆永不改写、可回滚 | 预测误差门控 / 消退理论 |
+| P4 persona 蒸馏 | 睡眠期把沉淀的行为准则提炼成 persona 自我画像，随首轮注入 | 睡眠期皮层转移 |
+| P6 树状关联 | 抽象层-通用部分-树枝的显式关联边，情景记忆结构化 | 图式理论 / CBR |
+| P7 双通道+情绪+真情之门 | 出生随机数锚定性情、OCC 情绪评价、越门事件留痕与用户裁决 | 双加工理论 / 躯体标记 |
+
+完整设计见 **[AI 记忆系统类人化改造 RFC](https://github.com/Yun-564/ai-memory-humanization-rfc)**（含动机、认知科学依据、备选方案与开放问题）。
+
+## 📦 安装
+
+> 上游安装方式不变；fork 版通过本地 link 或 npm 安装（发布后包名 `meow-memory-cortex`）。
+
+- **开发/尝鲜**：profile 的 `package.json` 加 `"meow-memory-cortex": "link:<本仓库路径>"`，并在 `dsh.profile.bundles` 加 `"meow-memory-cortex"`，重启 DSH。
+- 完整安装说明见下文上游章节。
+
+---
+
 为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）打造的跨会话记忆插件。
 
 当前版本 **0.31.0** ｜ 版本变更见 [CHANGELOG.md](CHANGELOG.md) ｜ 兼容 **dsh 0.1.5**

@@ -1,4 +1,6 @@
-# meow-memory 🐱📝
+# meow-memory-cortex 🧠🌳
+
+> **类人记忆改造版**：fork 自 [Phant0Meow/dsh-meow-memory](https://github.com/Phant0Meow/dsh-meow-memory)（MIT，v0.33.1）。在保留上游全部能力之上，按 [AI 记忆系统类人化改造 RFC](https://github.com/Yun-564/ai-memory-humanization-rfc) 实现了七项改造：**P0 渐变遗忘 · P1 语义联想 · P2 自动归纳 · P3 再巩固带追溯 · P4 persona 蒸馏 · P6 树状关联 · P7 双通道判断+情绪人格+真情之门**。设计原则：学习人类的遗忘与联想，保留机器的精确与追溯。
 
 | [中文](README.md) | [English](README.en.md) | [Português (BR)](README.pt-br.md) | [MIT License](LICENSE) |
 | :---: | :---: | :---: | :---: |

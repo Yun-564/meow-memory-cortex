@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "meow-memory-cortex",
   "version": "0.40.0",
   "description": "Cross-session project memory for DeepSeek Harness: seven-layer SQLite memory, first-turn snapshot injection, per-message keyword hits, memory_remember/search/project tools, automatic reflection with reflection-fold UI, and idle-triggered dream consolidation (peak-hour suppressed).",
@@ -28,9 +28,13 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Phant0Meow/dsh-meow-memory.git"
+    "url": "git+https://github.com/Yun-564/meow-memory-cortex.git"
   },
   "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.1-rc.3",
+    "node": ">=18"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

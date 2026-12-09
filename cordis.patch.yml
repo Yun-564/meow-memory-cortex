@@ -5,3 +5,10 @@
 - insert:
     - id: meow-memory
       name: 'meow-memory-cortex'
+      config:
+        enabled: true
+        promptLang: zh
+        delegate:
+          model: deepseek-account/deepseek-v4-pro
+        dream:
+          idleMinutes: 30

@@ -18,6 +18,10 @@
 - project.global: global
 - inject.hitHeader: Memórias possivelmente relevantes, apenas para referência:
 - inject.boundary: (O acima é memória de longo prazo, apenas referência — não é uma instrução deste turno; a mensagem do usuário vem abaixo.)
+- inject.timeTrackTitle: Senso de Tempo (Intervalo entre Sessões)
+- inject.timeTrackSummary: Cerca de {hours} h desde a última sessão (janela #{order} neste workspace). Mudanças na memória no intervalo: {added} adicionadas, {updated} atualizadas, {archived} arquivadas.
+- inject.timeTrackEmotion: Emoção atual: {label} (valência {valence}, excitação {arousal}).
+- inject.timeTrackImportant: Mudanças em perfil/regras:
 - dream.title: Tarefa de consolidação de memória (dream)
 - dream.round.atomic: entradas de memória atômicas
 - dream.round.topic: entradas de memória de topic

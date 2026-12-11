@@ -18,6 +18,10 @@
 - inject.reinjectIntro: 本会话此前的上下文已被压缩。下面是压缩前本会话可见、现已随压缩丢失的记忆，均按当前库最新数据重新整理：
 - inject.writtenSection: 本会话写过的记忆
 - inject.writtenIntro: 你本会话通过 memory_remember 新建/合并、memory_update 更新过的记忆原文如下（含子代理代写；已归档/完结的不回放）：
+- inject.timeTrackTitle: 时间感知（会话间变化）
+- inject.timeTrackSummary: 距上次会话约 {hours} 小时（本工作区第 {order} 个会话窗口）。断开期间记忆库变化：新增 {added} 条、更新 {updated} 条、归档 {archived} 条。
+- inject.timeTrackEmotion: 当下情绪：{label}（效价 {valence}、唤醒 {arousal}）。
+- inject.timeTrackImportant: 画像/准则的变化：
 - dream.title: 记忆整理任务（dream）
 - dream.round.atomic: 原子记忆条目
 - dream.round.topic: topic记忆条目

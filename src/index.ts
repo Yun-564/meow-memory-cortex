@@ -383,6 +383,12 @@ const config = z.object({
       model: z.string().required(false),
     })
     .default({}),
+  /** §7.8 时间模型：会话间变化差分注入（"时间=变化"信息通道；默认关，观察期开关）。 */
+  timeTrack: z
+    .object({
+      enabled: z.boolean().default(false),
+    })
+    .default({}),
 })
 
 // DSH settings requires a volatile root schema. Legacy parsers return a plain
@@ -564,7 +570,7 @@ export function mergeConfigLayer(patch: unknown, user: Record<string, unknown> |
   if (user === undefined || user === null || typeof user !== 'object') return patch
   const base = (typeof patch === 'object' && patch !== null ? { ...(patch as Record<string, unknown>) } : {}) as Record<string, unknown>
   for (const [key, value] of Object.entries(user)) {
-    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint' || key === 'persona' || key === 'emotion') {
+    if (key === 'dream' || key === 'delegate' || key === 'decay' || key === 'semantic' || key === 'consolidate' || key === 'changepoint' || key === 'persona' || key === 'emotion' || key === 'timeTrack') {
       // 子对象浅合并：用户只改一个子字段不丢 patch 里的其余键
       const pv = (base[key] ?? {}) as Record<string, unknown>
       const uv = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
@@ -608,6 +614,8 @@ interface ResolvedConfig {
   emotion: EmotionConfig
   /** 隐私倾向：注册期消费（工具描述拼接）。 */
   privacy: { enabled: boolean }
+  /** §7.8 时间模型：会话间变化差分注入（注入期消费；默认关）。 */
+  timeTrack: { enabled: boolean }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
   disabledWorkspaces: string[]
 }
@@ -618,6 +626,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const dg = (c.delegate ?? {}) as { reflect?: boolean; model?: string; effort?: string }
   const bk = (c.backup ?? {}) as { enabled?: boolean }
   const pv = (c.privacy ?? {}) as { enabled?: boolean }
+  const tt = (c.timeTrack ?? {}) as { enabled?: boolean }
   const dc = (c.decay ?? {}) as Partial<DecayConfig>
   const sm = (c.semantic ?? {}) as Partial<SemanticConfig>
   const cs = (c.consolidate ?? {}) as Partial<ConsolidateConfig>
@@ -704,6 +713,9 @@ function resolveConfig(config: unknown): ResolvedConfig {
     },
     privacy: {
       enabled: pv.enabled ?? false,
+    },
+    timeTrack: {
+      enabled: tt.enabled ?? false,
     },
   }
 }
@@ -1776,6 +1788,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         profileMax: resolved.profileMax,
         decay: resolved.decay,
         semantic: resolved.semantic,
+        timeTrack: resolved.timeTrack,
       }, resolved.projectDir)
       clearReinjectPending(ws, sid, resolved.projectDir)
       if (reinj !== null) {
@@ -1819,6 +1832,7 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             profileMax: resolved.profileMax,
             decay: resolved.decay,
             semantic: resolved.semantic,
+            timeTrack: resolved.timeTrack,
           }, resolved.projectDir)
           if (injected) {
             const rewritten = [...decision.messages]

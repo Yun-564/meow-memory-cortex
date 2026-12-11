@@ -1002,6 +1002,43 @@ export class MemoryDb {
     this.delDreamMeta(`dreamplan:${sessionId}`) // 失败释放：本轮计划作废，下轮重排（#69）
   }
 
+  // ── §7.8 时间模型：会话间变化差分（"时间=变化"的注入数据源） ─────────────
+
+  /** 除当前会话外，最近一次窗口活动时刻（其他窗口最后事件/梦醒的较新值）。
+   *  无其他窗口 → null（首次会话：无"断开期"可言，不注入差分段）。 */
+  lastForeignActivity(sessionId: string): number | null {
+    const r = this.p(
+      `SELECT MAX(MAX(COALESCE(last_event_time, 0), COALESCE(last_dream_time, 0))) AS t FROM windows WHERE session_id != ?`,
+    ).get(sessionId) as { t: number | null } | undefined
+    return typeof r?.t === 'number' && r.t > 0 ? r.t : null
+  }
+
+  /** since 之后记忆库变化统计：added=新建；updated=旧条目 active 更新；archived=归档/完结。
+   *  important=rules/soul/user 层变化条目（画像与准则最影响行为，最多 8 条，按层顺序）。 */
+  sessionDiff(since: number): { added: number; updated: number; archived: number; important: Array<{ id: string; level: string; content: string }> } {
+    const out = { added: 0, updated: 0, archived: 0, important: [] as Array<{ id: string; level: string; content: string }> }
+    for (const level of LEVELS) {
+      const rows = this.p(
+        `SELECT id, content, created_at, updated_at, status FROM ${level} WHERE updated_at > ?`,
+      ).all(since) as Array<{ id: string; content: string; created_at: number; updated_at: number; status: string }>
+      for (const r of rows) {
+        if (r.created_at > since) out.added++
+        else if (r.status === 'active') out.updated++
+        else out.archived++
+        if ((level === 'rules' || level === 'soul' || level === 'user') && out.important.length < 8) {
+          out.important.push({ id: r.id, level, content: r.content.replace(/\s+/g, ' ').trim() })
+        }
+      }
+    }
+    return out
+  }
+
+  /** 当前会话在窗口序列中的位次（事件序：已活动过的窗口数，含当前窗口）。 */
+  windowOrder(): number {
+    const r = this.p(`SELECT COUNT(*) AS n FROM windows WHERE last_event_time > 0`).get() as { n: number }
+    return typeof r?.n === 'number' ? r.n : 0
+  }
+
   // ── dream 失败计数（issue #36）──────────────────────────────────────────────
   // 存 dream_meta（KV，跨实例/重启共享）：`dreamfail_c:<sid>` = 连续失败次数、
   // `dreamfail_t:<sid>` = 计数对应的整理范围 T。T 变了（窗口有新活动 → 新一轮整理

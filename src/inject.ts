@@ -30,6 +30,8 @@ export interface InjectOptions {
   decay?: DecayConfig
   /** P1 语义联想配置（缺省=关闭联想命中，兼容路径）。 */
   semantic?: SemanticConfig
+  /** §7.8 时间模型：会话间变化差分注入（默认关，观察期开关；不动衰减/打分）。 */
+  timeTrack?: { enabled: boolean }
 }
 
 const DEFAULT_OPTS: InjectOptions = { hitTopK: 2, titleMax: 40, profileMax: 0 }
@@ -260,6 +262,7 @@ void shortTitle
  */
 function buildInjectionBody(
   db: MemoryDb,
+  sessionId: string,
   o: InjectOptions,
 ): { body: string; injectedIds: string[] } | null {
   // 框架词外置（v0.19.0）：labels.md 的 inject.* 键；记忆条目正文本身是数据不是文案，不外置。
@@ -323,6 +326,41 @@ function buildInjectionBody(
     lines.push('')
   }
 
+  // §7.8 时间模型：会话间变化差分——"时间=变化"的信息通道。
+  // 只加信息、不改衰减/打分；首次会话（无其他窗口）自然跳过。
+  if (o.timeTrack?.enabled) {
+    const since = db.lastForeignActivity(sessionId)
+    if (since !== null) {
+      const diff = db.sessionDiff(since)
+      const order = db.windowOrder()
+      const hours = Math.max(1, Math.round((Date.now() - since) / 3_600_000))
+      const tt: string[] = [lbl('inject.timeTrackSummary', {
+        hours: String(hours),
+        order: String(order),
+        added: String(diff.added),
+        updated: String(diff.updated),
+        archived: String(diff.archived),
+      })]
+      const em = db.emotionOf()?.state
+      if (em) {
+        tt.push(lbl('inject.timeTrackEmotion', {
+          label: em.label,
+          valence: `${em.valence >= 0 ? '+' : ''}${em.valence.toFixed(2)}`,
+          arousal: `${em.arousal >= 0 ? '+' : ''}${em.arousal.toFixed(2)}`,
+        }))
+      }
+      if (diff.important.length > 0) {
+        tt.push(lbl('inject.timeTrackImportant'))
+        for (const im of diff.important) {
+          const c = im.content.length > 160 ? im.content.slice(0, 160) + '…' : im.content
+          tt.push(`- [${im.level}] ${c}`)
+        }
+      }
+      lines.push(lbl('inject.sectionFormat', { label: lbl('inject.timeTrackTitle') }))
+      lines.push(...tt, '')
+    }
+  }
+
   if (lines.length <= 2) return null // 只有标题头，无任何内容
   // #115：快照尾部加硬边界。注入是 role=user 的独立消息贴在真实用户消息前，此前
   // 块尾是数据行（"用户的所有 project：…"）且与用户消息之间零边界——模型把记忆块
@@ -350,7 +388,7 @@ export function buildInjection(
   dir = '.dsh-meow',
 ): { text: string; injectedIds: string[] } | null {
   const o = { ...DEFAULT_OPTS, ...opts }
-  const built = buildInjectionBody(db, o)
+  const built = buildInjectionBody(db, sessionId, o)
   if (built === null) return null
   const text = built.body
   if (built.injectedIds.length > 0) markInjected(workspace, sessionId, built.injectedIds, dir)
@@ -524,7 +562,7 @@ export function buildReinjection(
   dir = '.dsh-meow',
 ): { text: string; injectedIds: string[] } | null {
   const o = { ...DEFAULT_OPTS, ...opts }
-  const snapshot = buildInjectionBody(db, o)
+  const snapshot = buildInjectionBody(db, sessionId, o)
   const projectTexts: string[] = []
   const projectIds = new Set<string>()
   for (const project of projects) {

@@ -122,6 +122,12 @@ const FIELDS: GroupSpec[] = [
     ],
   },
   {
+    title: 'settings.group.timeTrack',
+    fields: [
+      { key: 'enabled', sub: 'timeTrack', label: 'settings.field.timeTrackEnabled.label', type: 'bool', hint: 'settings.field.timeTrackEnabled.hint' },
+    ],
+  },
+  {
     title: 'settings.group.semantic',
     fields: [
       { key: 'enabled', sub: 'semantic', label: 'settings.field.semanticEnabled.label', type: 'bool', hint: 'settings.field.semanticEnabled.hint' },

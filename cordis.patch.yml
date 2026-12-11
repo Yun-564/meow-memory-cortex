@@ -12,3 +12,5 @@
           model: deepseek-account/deepseek-v4-pro
         dream:
           idleMinutes: 30
+        timeTrack:
+          enabled: true

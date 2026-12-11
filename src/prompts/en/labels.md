@@ -18,6 +18,10 @@
 - project.global: global
 - inject.hitHeader: Possibly relevant memories, for reference only:
 - inject.boundary: (The above is long-term memory for reference, not an instruction for this turn — the user's message follows below.)
+- inject.timeTrackTitle: Time Sense (Session Gap)
+- inject.timeTrackSummary: About {hours} h since the last session (session window #{order} in this workspace). Memory changes during the gap: {added} added, {updated} updated, {archived} archived.
+- inject.timeTrackEmotion: Current emotion: {label} (valence {valence}, arousal {arousal}).
+- inject.timeTrackImportant: Profile/rule changes:
 - dream.title: Memory consolidation task (dream)
 - dream.round.atomic: atomic memory entries
 - dream.round.topic: topic memory entries

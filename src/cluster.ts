@@ -55,8 +55,10 @@ export interface ConsolidateConfig {
 
 export const CONSOLIDATE_DEFAULTS: ConsolidateConfig = {
   enabled: true,
-  simHigh: 0.4,
-  simLow: 0.2,
+  // 2026-12-14 校准：tf 词频向量对中文短文本余弦普遍偏低（实测真实库同主题
+  // 条目对最高 0.386），0.4 门槛导致任何簇都聚不出来。降到 0.32/0.16。
+  simHigh: 0.32,
+  simLow: 0.16,
   minSize: 3,
   maxClusters: 3,
 }

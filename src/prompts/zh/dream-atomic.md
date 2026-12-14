@@ -21,6 +21,7 @@
 首轮只注入：soul（AI 自身）/ user（用户偏好）/ 全局 rules（importance≥2）。想加入首轮：全局规则类 → 移入 rules 且 importance≥2（project 填"全局"）；用户相关 → 移入 user；AI 自身 → 移入 soul。
 13. memory_project 展示的是 project 层条目（todo 已完成只列最近 5 条）+ 项目特定 rules；上面的检查同样适用（todo 完成标 stale、过时标 archived、project 标签准确）。
 14. 【归档豁免】decisions 子类的 project 条目、rules 层条目、以及事实/教训类的长期结论：**没有后继证据（未被新条目取代、推翻或合并）就不归档**，哪怕内容看起来旧——归档的判据是「有没有后继事实」，不是「内容旧不旧」。仅当出现以下任一情形才照常归档：已被同主题更新的一条取代；正文带有明确时效（如「当前」「截至X」「这次先这样」）；被用户明确推翻。
+15. 【树状关联织树（P6）】本组若出现 **≥3 条同一主题的条目**（如多个同类踩坑 lesson、同主题事实），顺手织树：①最能代表共性的一条作为典型参照，其余各条用 memory_link 建 variant 边（diff 写一句话差异）；②若能提炼出通用部分或道理，先用 memory_remember 写入 rules/topic 层，再建 generalize/abstract 边指向它。不足 3 条不建；已存在的边不重复建；悬空边（指向不存在条目）用 memory_link remove 清掉。
 
 说明：
 重要：务必逐条检查，把过时记忆、误导你的记忆归档，或者修改——两者优先选择归档。

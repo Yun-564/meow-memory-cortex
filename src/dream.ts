@@ -31,7 +31,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { getDb, projectList, type Level, type MemoryRow } from './db.js'
@@ -86,6 +86,50 @@ function dreamLog(ws: string, dir: string, msg: string): void {
     appendFileSync(join(ws, dir, 'dream-debug.log'), `[${new Date().toISOString()}] ${msg}\n`)
   } catch {
     /* 日志失败不阻塞 */
+  }
+}
+
+// ── P2 提案冷却（同簇 7 天内不重复提案） ──────────────────────────────────────
+
+const PROPOSE_COOLDOWN_MS = 7 * 86_400_000
+
+interface ProposeRecord {
+  [clusterKey: string]: number
+}
+
+function proposeFilePath(ws: string, dir: string): string {
+  return join(ws, dir, 'consolidate-proposed.json')
+}
+
+function clusterKeyOf(cl: Cluster): string {
+  return [...cl.members.map((m) => m.id)].sort().join('|')
+}
+
+function readProposed(ws: string, dir: string): ProposeRecord {
+  try {
+    const raw = readFileSync(proposeFilePath(ws, dir), 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as ProposeRecord) : {}
+  } catch {
+    return {}
+  }
+}
+
+function recentlyProposed(ws: string, dir: string, cl: Cluster): boolean {
+  const rec = readProposed(ws, dir)
+  const t = rec[clusterKeyOf(cl)]
+  return t !== undefined && Date.now() - t < PROPOSE_COOLDOWN_MS
+}
+
+function markProposed(ws: string, dir: string, cl: Cluster): void {
+  try {
+    const rec = readProposed(ws, dir)
+    const now = Date.now()
+    for (const k of Object.keys(rec)) if (now - rec[k] > PROPOSE_COOLDOWN_MS) delete rec[k]
+    rec[clusterKeyOf(cl)] = now
+    writeFileSync(proposeFilePath(ws, dir), JSON.stringify(rec))
+  } catch {
+    /* 冷却记录失败不阻塞 */
   }
 }
 
@@ -175,17 +219,20 @@ export function collectDreamRounds(
   }
   const rounds: DreamRound[] = []
   if (atomic.length > 0) rounds.push({ kind: 'atomic', groups: groupByProject(atomic) })
-  // P2 归纳候选：fact+lesson 范围内按 vec 余弦聚类（双阈值×出现频率门槛）。
-  // 一致性（与既有规律）不在聚类层判定——归纳轮由 AI 用记忆工具判断吸收/新建/例外。
+  // P2 归纳候选：全库 fact+lesson 按 vec 余弦聚类（双阈值×出现频率门槛）。
+  // 2026-12-14 修复：原实现候选池=本窗口 atomic（seen 不跨窗口累积），跨窗口的
+  // 相似条目永远凑不到 minSize。改为全库 active——"重复频率"=库内 ≥3 条相似
+  // 即该模式已出现多次（互补学习系统）；另加 7 天提案冷却防同簇反复打扰。
   const clusters: Cluster[] = []
-  if (consolidate.enabled && atomic.length > 0) {
+  if (consolidate.enabled) {
     try {
       const vmap = db.vecMap()
-      const candidates = atomic
-        .filter((r) => r.level === 'fact' || r.level === 'lesson')
+      const candidates = [...db.list('fact', { status: 'active' }), ...db.list('lesson', { status: 'active' })]
         .map((r) => ({ id: r.id, level: r.level, content: r.content, vec: vmap.get(r.id) }))
         .filter((c): c is { id: string; level: string; content: string; vec: Vec } => c.vec !== undefined)
-      clusters.push(...clusterCandidates(candidates, consolidate))
+      const proposed = clusterCandidates(candidates, consolidate).filter((cl) => !recentlyProposed(workspace, dir, cl))
+      clusters.push(...proposed)
+      for (const cl of proposed) markProposed(workspace, dir, cl)
     } catch { /* 聚类失败不阻塞 dream 其余轮 */ }
   }
   if (clusters.length > 0) {

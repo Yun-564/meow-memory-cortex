@@ -328,15 +328,15 @@ const config = z.object({
   /** P2 自动归纳巩固（聚类双阈值+频率门槛+外置大脑验证轮）。注册期消费，改动需重载。 */
   consolidate: z
     .object({
-      enabled: z.boolean().default(true),
+      enabled: z.boolean().default(CONSOLIDATE_DEFAULTS.enabled),
       /** 并入簇的最小相似度（双阈值上界）。 */
-      simHigh: z.number().min(0).max(1).default(0.4),
+      simHigh: z.number().min(0).max(1).default(CONSOLIDATE_DEFAULTS.simHigh),
       /** 近邻提示的最小相似度（双阈值下界）。 */
-      simLow: z.number().min(0).max(1).default(0.2),
+      simLow: z.number().min(0).max(1).default(CONSOLIDATE_DEFAULTS.simLow),
       /** 最小簇规模（出现频率门槛：≥N 才提案归纳）。 */
-      minSize: z.number().min(2).max(50).default(3),
+      minSize: z.number().min(2).max(50).default(CONSOLIDATE_DEFAULTS.minSize),
       /** 一次 dream 最多提案的簇数。 */
-      maxClusters: z.number().min(1).max(20).default(3),
+      maxClusters: z.number().min(1).max(20).default(CONSOLIDATE_DEFAULTS.maxClusters),
     })
     .default({}),
   /** P3 再巩固带追溯（组件级改动点：原记忆不改写、复现 N 次固化、失效即回滚）。 */

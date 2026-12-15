@@ -2,15 +2,12 @@
 # Applied when a profile lists this bundle (or copied by hand for manual
 # installs). Rows reference the package by name so Node resolution finds the
 # installed code.
+#
+# 个人配置（promptLang / delegate.model / dream.idleMinutes / timeTrack）不放在
+# 这里——它们是每个用户的 profile 级设置，应写在 profile 的 cordis.patch.yml
+# 里通过 id: meow-memory 覆盖；本文件只保留插件默认启用。
 - insert:
     - id: meow-memory
       name: 'meow-memory-cortex'
       config:
         enabled: true
-        promptLang: zh
-        delegate:
-          model: deepseek-account/deepseek-v4-pro
-        dream:
-          idleMinutes: 30
-        timeTrack:
-          enabled: true

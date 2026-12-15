@@ -601,7 +601,8 @@ export function advanceDream(agent: unknown, dir = '.dsh-meow', onDreamState?: D
     if (db.advanceDreamLease(sessionId, lease.group_idx, DREAM_LEASE_MS)) {
       armDreamHeartbeat(sessionId, ws, dir) // 热重载后新模块实例没有旧心跳：推进时补挂（幂等）
       const msg = buildDreamMessage(db, sessionId, lease.T, rounds, nextIdx)
-      const tag = `dream group ${nextIdx + 1}/${rounds.length}`
+      const kindOfNext = rounds[nextIdx]?.kind ?? ''
+      const tag = `dream group ${nextIdx + 1}/${rounds.length}${kindOfNext ? ' ' + kindOfNext : ''}`
       // 后续组用 steer（非 followup）：连在 dream 自己的 turn 里，多组不分轮
       if (safeSteer(agent, msg, ws, dir, tag)) dreamLog(ws, dir, `${tag} steered`)
     }

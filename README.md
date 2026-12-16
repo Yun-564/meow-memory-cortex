@@ -12,7 +12,7 @@
 | 改造 | 一句话说明 | 对应人脑机制 |
 |---|---|---|
 | P0 渐变遗忘 | 分层 τ 激活度衰减，越用越亮、不用归档 | 艾宾浩斯遗忘曲线 |
-| P1 语义联想 | 零依赖 tf 向量 + BM25 + RRF 混合检索，每消息联想命中 | 内容寻址记忆 |
+| P1 语义联想 | 本地 bge-small-zh-v1.5 稠密语义向量 + BM25 + RRF 混合检索，每消息联想命中（模型缺失回退 tf 词频向量） | 内容寻址记忆 |
 | P2 自动归纳 | 睡眠期聚类出"规律-事例-笔记"三层，外置大脑三查 | 互补学习系统（CLS） |
 | P3 再巩固带追溯 | 冲突时追加组件级改动点，原记忆永不改写、可回滚 | 预测误差门控 / 消退理论 |
 | P4 persona 蒸馏 | 睡眠期把沉淀的行为准则提炼成 persona 自我画像，随首轮注入 | 睡眠期皮层转移 |
@@ -27,6 +27,46 @@
 
 - **开发/尝鲜**：profile 的 `package.json` 加 `"meow-memory-cortex": "link:<本仓库路径>"`，并在 `dsh.profile.bundles` 加 `"meow-memory-cortex"`，重启 DSH。
 - 完整安装说明见下文上游章节。
+
+### 稠密语义向量模型（P1，可选）
+
+P1 语义联想默认使用**本地 ONNX 模型 [bge-small-zh-v1.5](https://huggingface.co/Xenova/bge-small-zh-v1.5)**（512 维，CLS pooling + L2 归一化）做稠密向量；**模型缺失或加载失败时自动回退到零依赖的 tf 词频向量**（旧行为），所以不装也能用。
+
+1. 依赖：`@huggingface/transformers`（含 `onnxruntime-node`）已列在本包 `dependencies`，`pnpm install` / `npm install` 会自动安装。
+2. 模型文件（约 23 MB，已被 `.gitignore` 排除）放到 `<插件目录>/models/bge-small-zh-v1.5/`：
+
+```sh
+# 国内网络：hf-mirror（注意 curl -L 跟随 307 跳转）
+BASE="https://hf-mirror.com/Xenova/bge-small-zh-v1.5/resolve/main"
+mkdir -p models/bge-small-zh-v1.5/onnx
+for f in config.json tokenizer.json tokenizer_config.json special_tokens_map.json vocab.txt quantize_config.json; do
+  curl -L --retry 3 -o "models/bge-small-zh-v1.5/$f" "$BASE/$f"
+done
+curl -L --retry 3 -o "models/bge-small-zh-v1.5/onnx/model_quantized.onnx" "$BASE/onnx/model_quantized.onnx"
+```
+
+```powershell
+# Windows PowerShell 等价写法
+$base = 'https://hf-mirror.com/Xenova/bge-small-zh-v1.5/resolve/main'
+New-Item -ItemType Directory -Force models/bge-small-zh-v1.5/onnx | Out-Null
+foreach ($f in 'config.json','tokenizer.json','tokenizer_config.json','special_tokens_map.json','vocab.txt','quantize_config.json') {
+  curl.exe -sL --retry 3 -o "models/bge-small-zh-v1.5/$f" "$base/$f"
+}
+curl.exe -sL --retry 3 -o 'models/bge-small-zh-v1.5/onnx/model_quantized.onnx' "$base/onnx/model_quantized.onnx"
+```
+
+（能直连 Hugging Face 的话把域名换成 `https://huggingface.co` 即可；ModelScope 的 `BAAI/bge-small-zh-v1.5` 没有 ONNX 文件，不能直接给 transformers.js 用。）
+
+3. 配置（`semantic.*`，都可选）：
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `semantic.dense` | `true` | 是否启用稠密语义向量（模型不可用自动回退词频向量） |
+| `semantic.denseMinSim` | `0.58` | 稠密余弦阈值（bge-small-zh 分布校准：本库随机对中位 ≈0.58，相关 0.6+，无关 <0.5） |
+| `semantic.denseModelDir` | `<插件目录>/models/bge-small-zh-v1.5` | 模型目录（绝对路径） |
+
+4. 实测（i7-1255U / 16GB / 纯 CPU）：模型加载 ~0.5s，单条/查询向量 ~7ms，512 维。现有条目会在重启后每轮消息后台回填 16 条稠密向量（会自动补齐）。
+5. 质量检查：`node scripts/cortex-recall-check.mjs`（覆盖度 / 换说法查询命中率 稠密 vs 词频基线 / 阈值 / 延迟）；每晚体检 `scripts/cortex-observe.mjs` 也会输出 `[P1 稠密]` 覆盖率。
 
 ---
 
@@ -47,7 +87,7 @@
 - **反思**：单次任务内连续 ≥7 个工具 step 后，插件询问模型自上次整理以来是否有值得记忆的内容。最后工具是 `memory_*` 视为已主动记忆、不重复反思。
 - **外部记忆库信任门**：工作区自带的 `.dsh-meow` 若非本机创建（如 clone 的外部仓库），默认暂停注入/检索/整理——首轮提示一次，`/meow-trust` 一键信任、即刻生效；本机创建与升级前打开过的工作区自动信任，正常使用零感知。
 - **客户端 UI**：注入文本折叠成横条、反思/dream 轮折叠成一条可展开的卡片、会话列表显示 dream 状态图标（🌙 已整理 / 呼吸灯 进行中 / 灰月牙斜杠 已跳过）。
-- **无需另装运行时依赖**：`node:sqlite` + esbuild 产物（`lib/index.js`）；`schemastery` 和 `dsh-llm` 由 DSH 宿主解析提供。**无原生模块。**
+- **运行时依赖**：`node:sqlite` + esbuild 产物（`lib/index.js`）；`schemastery` 和 `dsh-llm` 由 DSH 宿主解析提供；P1 稠密语义向量用 `@huggingface/transformers`（`onnxruntime-node` 原生模块），模型缺失时自动回退到零依赖的 tf 词频向量。
 
 ## 📦 安装
 

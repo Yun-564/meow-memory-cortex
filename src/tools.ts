@@ -18,6 +18,7 @@ import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './
 import { REFLECT_MARKER } from './reflect.js'
 import { DREAM_MARKER } from './dream.js'
 import { cosine, embed, rrf } from './vector.js'
+import { denseCosine, denseEmbedOne } from './embedding.js'
 import { changePointConfigOf, type ChangePoint } from './changepoint.js'
 import { type LinkKind } from './link.js'
 import { emotionConfigOf, type EmotionLabel } from './emotion.js'
@@ -633,14 +634,31 @@ function searchTool(dir: string, decay?: import('./decay.js').DecayConfig, seman
       // 关键词打不中但词面结构相近的记忆也能进榜。失败回退纯关键词排名。
       if (semantic?.enabled && ranked.length > 1) {
         try {
-          const qvec = embed(query)
-          const vmap = db.vecMap()
-          const sims: Array<{ id: string; sim: number }> = []
-          for (const d of docs) {
-            const v = vmap.get(d.id)
-            if (!v) continue
-            const sim = cosine(qvec, v)
-            if (sim > 0) sims.push({ id: d.id, sim })
+          let sims: Array<{ id: string; sim: number }> = []
+          let denseVec: Float32Array | null = null
+          if (semantic.dense) {
+            try { denseVec = await denseEmbedOne(query, semantic.denseModelDir) } catch { denseVec = null }
+          }
+          if (denseVec !== null) {
+            // 稠密语义路径（本地 ONNX bge-small-zh-v1.5）
+            const vmap = db.denseVecMap()
+            const denseMin = semantic.denseMinSim ?? semantic.minSim
+            for (const d of docs) {
+              const v = vmap.get(d.id)
+              if (!v) continue
+              const sim = denseCosine(denseVec, v)
+              if (sim >= denseMin) sims.push({ id: d.id, sim })
+            }
+          } else {
+            // 词频向量路径（旧行为 / 模型不可用时回退）
+            const qvec = embed(query)
+            const vmap = db.vecMap()
+            for (const d of docs) {
+              const v = vmap.get(d.id)
+              if (!v) continue
+              const sim = cosine(qvec, v)
+              if (sim > 0) sims.push({ id: d.id, sim })
+            }
           }
           sims.sort((a, b) => b.sim - a.sim)
           const fused = rrf(ranked.map((h) => h.id), sims.map((s) => s.id), semantic.rrfK)

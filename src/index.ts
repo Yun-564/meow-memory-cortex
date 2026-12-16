@@ -26,9 +26,10 @@ import z from '@deepseek-ai/schemastery'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { backupMemoryDb, closeAllDbs, getDb, memoryDbPath } from './db.js'
+import { backupMemoryDb, closeAllDbs, getDb, LEVELS, memoryDbPath } from './db.js'
 import { DECAY_DEFAULTS, type DecayConfig } from './decay.js'
 import { SEMANTIC_DEFAULTS, type SemanticConfig } from './vector.js'
+import { denseEmbedMany, denseEmbedOne, denseText, warmDenseEmbedder } from './embedding.js'
 import { parseModelSpec, REFLECT_DELEGATE_MARKER, REFLECT_DONE_DELEGATE_MARKER, DREAM_DELEGATE_MARKER, type AgentOptionsSpec } from './delegate.js'
 import { CONFIG_DEFAULTS } from './defaults.js'
 import { activeHomeDir, homeDirPresets, resolveHomeDir, switchHomeDir } from './home-dir.js'
@@ -323,6 +324,12 @@ const config = z.object({
       rrfK: z.number().min(1).max(1000).default(60),
       /** 联想命中最小余弦阈值。 */
       minSim: z.number().min(0).max(1).default(0.2),
+      /** 稠密语义向量（本地 ONNX bge-small-zh-v1.5）：模型可用时优先，否则回退词频向量。 */
+      dense: z.boolean().default(true),
+      /** 稠密余弦阈值（bge-small-zh 分布校准，默认 0.58）。 */
+      denseMinSim: z.number().min(0).max(1).default(0.58),
+      /** 稠密模型目录；空 = <plugin>/models/bge-small-zh-v1.5。 */
+      denseModelDir: z.string().default(''),
     })
     .default({}),
   /** P2 自动归纳巩固（聚类双阈值+频率门槛+外置大脑验证轮）。注册期消费，改动需重载。 */
@@ -518,6 +525,9 @@ export function validateConfigUserLayer(value: unknown): void {
     for (const k of ['topK', 'rrfK', 'minSim'] as const) {
       if (smv[k] !== undefined && typeof smv[k] !== 'number') throw new Error(`semantic.${k} 必须是数字`)
     }
+    if (smv.dense !== undefined && typeof smv.dense !== 'boolean') throw new Error('semantic.dense 必须是布尔值')
+    if (smv.denseMinSim !== undefined && typeof smv.denseMinSim !== 'number') throw new Error('semantic.denseMinSim 必须是数字')
+    if (smv.denseModelDir !== undefined && typeof smv.denseModelDir !== 'string') throw new Error('semantic.denseModelDir 必须是字符串')
   }
   if (v.consolidate !== undefined) {
     if (v.consolidate === null || typeof v.consolidate !== 'object' || Array.isArray(v.consolidate)) throw new Error('consolidate 必须是对象')
@@ -689,6 +699,9 @@ function resolveConfig(config: unknown): ResolvedConfig {
       topK: typeof sm.topK === 'number' && Number.isFinite(sm.topK) && sm.topK >= 0 ? Math.round(sm.topK) : SEMANTIC_DEFAULTS.topK,
       rrfK: typeof sm.rrfK === 'number' && Number.isFinite(sm.rrfK) && sm.rrfK > 0 ? sm.rrfK : SEMANTIC_DEFAULTS.rrfK,
       minSim: typeof sm.minSim === 'number' && Number.isFinite(sm.minSim) && sm.minSim >= 0 ? sm.minSim : SEMANTIC_DEFAULTS.minSim,
+      dense: sm.dense ?? SEMANTIC_DEFAULTS.dense,
+      denseMinSim: typeof sm.denseMinSim === 'number' && Number.isFinite(sm.denseMinSim) && sm.denseMinSim >= 0 ? sm.denseMinSim : SEMANTIC_DEFAULTS.denseMinSim,
+      denseModelDir: typeof sm.denseModelDir === 'string' ? sm.denseModelDir : SEMANTIC_DEFAULTS.denseModelDir,
     },
     consolidate: {
       enabled: cs.enabled ?? CONSOLIDATE_DEFAULTS.enabled,
@@ -1431,6 +1444,8 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   setChangePointGetter(() => resolved.changepoint) // P3 再巩固配置活读取（工具与复现推进共用）
   setPersonaGetter(() => resolved.persona) // P4 persona 蒸馏配置活读取（dream 收集轮）
   setEmotionGetter(() => resolved.emotion) // P7 情绪人格配置活读取（pre-step 评价/注入）
+  // P1 稠密语义向量：预热本地 embedding 模型（fire-and-forget；模型缺失/失败 → 自动回退词频）。
+  if (resolved.semantic.enabled && resolved.semantic.dense) warmDenseEmbedder(resolved.semantic.denseModelDir)
   if (sourceWaitArmed && settingsGet === undefined) {
     ctx.logger.warn('meow-memory: settings 服务在有界等待内未就绪——注册期字段本次启动按 patch 层默认值生效（需重载纠正）；热字段（注入/反思/dream）会在命名空间就绪后自动纠正（issue #26）')
   }
@@ -1738,6 +1753,34 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   })
 
   // decision 形状来自宿主事件映射，这里透传不重塑（内部只做 kind/messages 只读访问）。
+  let denseSweepRunning = false
+
+  /** P1 稠密向量懒回填：embedding 缺失的条目在后台补齐（每次最多 16 条，不阻塞主链路）。 */
+  const sweepDenseVectors = async (db: ReturnType<typeof getDb>, semantic: SemanticConfig): Promise<void> => {
+    if (denseSweepRunning) return
+    denseSweepRunning = true
+    try {
+      const have = db.denseVecIds()
+      const missing: Array<{ id: string; text: string }> = []
+      for (const level of LEVELS) {
+        for (const r of db.list(level)) {
+          if (have.has(r.id)) continue
+          missing.push({ id: r.id, text: denseText(r) })
+        }
+      }
+      if (missing.length === 0) return
+      const batch = missing.slice(0, 16)
+      const vecs = await denseEmbedMany(batch.map((m) => m.text), semantic.denseModelDir)
+      if (vecs === null) return
+      for (let i = 0; i < batch.length; i++) {
+        const v = vecs[i]
+        if (v !== undefined) db.upsertDenseVec(batch[i].id, v)
+      }
+    } catch { /* 回填失败不阻塞主链路 */ } finally {
+      denseSweepRunning = false
+    }
+  }
+
   /**
    * P7 情绪评价（模型判断，2026-12-16）：用 ctx.llm 调一次轻量模型（delegate 模型优先，便宜）
    * 做 OCC 事件评价，返回 {dv,da,label}。失败/超时返回 null → 调用方退回关键词规则兜底。
@@ -1995,11 +2038,18 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             }
           } catch { /* 情绪链路失败不影响注入 */ }
         }
+        // P1 稠密语义向量：查询向量（本地 ONNX；模型缺失/失败 → null → 回退词频向量）。
+        let queryDense: Float32Array | null = null
+        if (resolved.semantic.enabled && resolved.semantic.dense) {
+          try { queryDense = await denseEmbedOne(text, resolved.semantic.denseModelDir) } catch { queryDense = null }
+          void sweepDenseVectors(db, resolved.semantic)
+        }
         const hit = buildHitInjection(db, ws, sid, text, {
           hitTopK: resolved.hitTopK,
           titleMax: resolved.titleMax,
           decay: resolved.decay,
           semantic: resolved.semantic,
+          queryDense,
         }, resolved.projectDir)
         try {
           appendFileSync(join(ws, resolved.projectDir, 'dream-debug.log'), `[${new Date().toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? 'null' : 'yes'}${emotionLine !== null ? ' emo=yes' : ''}\n`)
@@ -2677,6 +2727,7 @@ export { buildReflectMessage, consecutiveToolSteps, scanTurn } from './reflect.j
 export { tokenize, stemEn, search, findSimilar, topicDrift, recencyWeight } from './bm25.js'
 export { DECAY_DEFAULTS, activationFactor, decayWeight, boostWeight, shouldArchive, tierOf, tauOf } from './decay.js'
 export { SEMANTIC_DEFAULTS, embed, embedRow, cosine, rrf } from './vector.js'
+export { denseVecToBase64, denseVecFromBase64, denseCosine, denseText } from './embedding.js'
 export { CONSOLIDATE_DEFAULTS, clusterCandidates, type ConsolidateConfig, type Cluster } from './cluster.js'
 export { CHANGEPOINT_DEFAULTS, changePointAllowed, advanceStatus, changePointConfigOf, setChangePointGetter, type ChangePointConfig, type ChangePointStatus, type ChangePoint } from './changepoint.js'
 export { PERSONA_DEFAULTS, findPersona, personaDue, collectPersona, personaConfigOf, setPersonaGetter, type PersonaConfig, type PersonaMaterial } from './persona.js'

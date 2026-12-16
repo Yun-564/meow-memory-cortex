@@ -21,6 +21,7 @@ import { shouldArchive, type DecayConfig } from './decay.js'
 import { fillTemplate, getPromptLang, keyedValue } from './prompt-loader.js'
 import { registerCreatedWorkspace } from './trust.js'
 import { embedRow, type Vec } from './vector.js'
+import { denseVecFromBase64, denseVecToBase64 } from './embedding.js'
 import { changePointConfigOf, type ChangePoint } from './changepoint.js'
 import { type Link, type LinkKind } from './link.js'
 import { type EmotionState, type Temperament, emotionConfigOf } from './emotion.js'
@@ -296,6 +297,13 @@ export class MemoryDb {
     )`)
     // P1 语义联想：向量表（id 全局唯一跨层；vec=JSON 词频向量）。写入/内容改动时重算。
     this.db.exec(`CREATE TABLE IF NOT EXISTS vec (
+      id TEXT PRIMARY KEY,
+      vec TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`)
+    // P1 稠密语义向量（bge-small-zh-v1.5，本地 ONNX）：vec=base64 Float32Array。
+    // 与 vec 表（词频近似）并存：稠密可用时优先，否则回退词频。
+    this.db.exec(`CREATE TABLE IF NOT EXISTS dense_vec (
       id TEXT PRIMARY KEY,
       vec TEXT NOT NULL,
       updated_at INTEGER NOT NULL
@@ -878,6 +886,35 @@ export class MemoryDb {
   /** 全量向量 map（id → Vec），供检索热路径一次取用。 */
   vecMap(): Map<string, Vec> {
     return new Map(this.allVecs().map((e) => [e.id, e.vec]))
+  }
+
+  // ── P1 稠密语义向量（dense_vec 表，base64 Float32Array） ─────────────────
+
+  /** 写入/覆盖一条稠密向量。 */
+  upsertDenseVec(id: string, vec: Float32Array): void {
+    this.p(`INSERT INTO dense_vec (id, vec, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET vec = excluded.vec, updated_at = excluded.updated_at`).run(
+      id,
+      denseVecToBase64(vec),
+      Date.now(),
+    )
+  }
+
+  /** 全量稠密向量 map（id → Float32Array），供检索热路径一次取用。 */
+  denseVecMap(): Map<string, Float32Array> {
+    const rows = this.p(`SELECT id, vec FROM dense_vec`).all() as Array<{ id: string; vec: string }>
+    const out = new Map<string, Float32Array>()
+    for (const r of rows) {
+      const v = denseVecFromBase64(r.vec)
+      if (v !== null) out.set(r.id, v)
+    }
+    return out
+  }
+
+  /** 已有稠密向量的 id 集合（回填时筛缺失用）。 */
+  denseVecIds(): Set<string> {
+    const rows = this.p(`SELECT id FROM dense_vec`).all() as Array<{ id: string }>
+    return new Set(rows.map((r) => r.id))
   }
 
   /** P0 渐变遗忘：衰减扫描——激活度衰减权重跌破阈值的 active 条目自动归档。

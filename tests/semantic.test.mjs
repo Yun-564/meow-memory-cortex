@@ -103,4 +103,49 @@ const { embed, embedRow, cosine, rrf, SEMANTIC_DEFAULTS } = lib
   }
 }
 
+// ── 稠密语义向量工具 + 稠密联想注入（本地 ONNX 路径） ──────
+{
+  const { denseVecToBase64, denseVecFromBase64, denseCosine, denseText } = lib
+  const v = Float32Array.from([1, 0, 0])
+  const back = denseVecFromBase64(denseVecToBase64(v))
+  check('稠密向量 base64 往返一致', back !== null && back.length === 3 && back[0] === 1 && back[1] === 0)
+  check('空/坏 base64 → null', denseVecFromBase64('') === null && denseVecFromBase64('xxx') === null)
+  check('稠密余弦同向=1', Math.abs(denseCosine(v, Float32Array.from([2, 0, 0])) - 1) < 1e-6)
+  check('稠密余弦正交=0', denseCosine(v, Float32Array.from([0, 1, 0])) === 0)
+  check('稠密余弦长度不一致=0', denseCosine(v, Float32Array.from([1, 0])) === 0)
+  check('denseText 拼三面', denseText({ title: 'T', content: 'C', keywords: ['K'] }) === 'T C K')
+  check('SEMANTIC_DEFAULTS 稠密默认开', SEMANTIC_DEFAULTS.dense === true && SEMANTIC_DEFAULTS.denseMinSim > 0)
+}
+{
+  const ws = mkdtempSync(join(tmpdir(), 'meow-densehit-'))
+  try {
+    const db = lib.getDb(ws)
+    const assoc = db.insert({ level: 'fact', content: '完全不相关文本', keywords: ['zzz'] })
+    db.insert({ level: 'fact', content: '另一条不相干', keywords: ['yyy'] })
+    db.upsertDenseVec(assoc.id, Float32Array.from([1, 0, 0]))
+    const text = '这个问题跟查询无关'
+    const out = lib.buildHitInjection(db, ws, 's-dense-1', text, {
+      hitTopK: 2,
+      titleMax: 40,
+      profileMax: 0,
+      semantic: { ...SEMANTIC_DEFAULTS, enabled: true, topK: 1, denseMinSim: 0.5 },
+      queryDense: Float32Array.from([1, 0, 0]),
+    }, '.dsh-meow')
+    check('稠密联想注入命中（无词面重叠）', out !== null && out.injectedIds.includes(assoc.id))
+    const high = lib.buildHitInjection(db, ws, 's-dense-2', text, {
+      hitTopK: 2,
+      titleMax: 40,
+      profileMax: 0,
+      semantic: { ...SEMANTIC_DEFAULTS, enabled: true, topK: 1, denseMinSim: 0.99 },
+      queryDense: Float32Array.from([0, 1, 0]),
+    }, '.dsh-meow')
+    check('稠密余弦阈值过滤', high === null || !high.injectedIds.includes(assoc.id))
+    lib.closeAllDbs()
+  } finally {
+    try {
+      rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    } catch { /* Windows 句柄延迟释放：残留临时目录无害 */ }
+  }
+}
+
 console.log('semantic tests passed')

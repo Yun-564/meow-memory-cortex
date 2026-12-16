@@ -65,6 +65,12 @@ export interface SemanticConfig {
   rrfK: number
   /** 联想命中最小余弦阈值。 */
   minSim: number
+  /** 稠密语义向量（本地 ONNX bge-small-zh-v1.5）：模型可用时优先，否则回退词频向量。 */
+  dense: boolean
+  /** 稠密余弦阈值：bge-small-zh 分布校准（本库随机对中位 ~0.58，相关 ~0.6+），默认 0.58。 */
+  denseMinSim: number
+  /** 稠密模型目录；空 = <plugin>/models/bge-small-zh-v1.5。 */
+  denseModelDir: string
 }
 
 export const SEMANTIC_DEFAULTS: SemanticConfig = {
@@ -72,4 +78,7 @@ export const SEMANTIC_DEFAULTS: SemanticConfig = {
   topK: 1,
   rrfK: 60,
   minSim: 0.2,
+  dense: true,
+  denseMinSim: 0.58,
+  denseModelDir: '',
 }

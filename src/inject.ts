@@ -17,6 +17,7 @@ import { isGlobalProject, isGlobalScope, memoryDbPath, projectCovers, projectLab
 import type { DecayConfig } from './decay.js'
 import type { SemanticConfig } from './vector.js'
 import { cosine, embed } from './vector.js'
+import { denseCosine } from './embedding.js'
 import { fillTemplate, keyedValue } from './prompt-loader.js'
 
 export interface InjectOptions {
@@ -30,6 +31,8 @@ export interface InjectOptions {
   decay?: DecayConfig
   /** P1 语义联想配置（缺省=关闭联想命中，兼容路径）。 */
   semantic?: SemanticConfig
+  /** P1 稠密语义向量：本条消息的查询向量（本地 ONNX；缺省/null → 回退词频向量）。 */
+  queryDense?: Float32Array | null
   /** §7.8 时间模型：会话间变化差分注入（默认关，观察期开关；不动衰减/打分）。 */
   timeTrack?: { enabled: boolean }
 }
@@ -644,16 +647,32 @@ function hitQuery(
   })
   if (o.semantic?.enabled && o.semantic.topK > 0 && hitRows.length > out.length) {
     try {
-      const qvec = embed(query)
-      const vmap = db.vecMap()
       const candidates: Array<{ id: string; level: string; content: string; project: string | null; updated_at: number | null; sim: number }> = []
-      for (const r of hitRows) {
-        if (hits.some((h) => h.id === r.id)) continue
-        const v = vmap.get(r.id)
-        if (!v) continue
-        const sim = cosine(qvec, v)
-        if (sim < o.semantic.minSim) continue
-        candidates.push({ id: r.id, level: r.level, content: r.content, project: r.project, updated_at: r.updated_at, sim })
+      const qdense = o.queryDense ?? null
+      if (qdense !== null) {
+        // 稠密语义路径（本地 ONNX bge-small-zh-v1.5）：模型可用时优先。
+        const vmap = db.denseVecMap()
+        const denseMin = o.semantic.denseMinSim ?? o.semantic.minSim
+        for (const r of hitRows) {
+          if (hits.some((h) => h.id === r.id)) continue
+          const v = vmap.get(r.id)
+          if (!v) continue
+          const sim = denseCosine(qdense, v)
+          if (sim < denseMin) continue
+          candidates.push({ id: r.id, level: r.level, content: r.content, project: r.project, updated_at: r.updated_at, sim })
+        }
+      } else {
+        // 词频向量路径（旧行为 / 模型不可用时回退）。
+        const qvec = embed(query)
+        const vmap = db.vecMap()
+        for (const r of hitRows) {
+          if (hits.some((h) => h.id === r.id)) continue
+          const v = vmap.get(r.id)
+          if (!v) continue
+          const sim = cosine(qvec, v)
+          if (sim < o.semantic.minSim) continue
+          candidates.push({ id: r.id, level: r.level, content: r.content, project: r.project, updated_at: r.updated_at, sim })
+        }
       }
       candidates.sort((a, b) => b.sim - a.sim)
       for (const c of candidates.slice(0, o.semantic.topK)) {

@@ -31,7 +31,7 @@ const hostOptions = {
   // optional dsh-llm peer is absent during a clean GitHub prepare build.
   // Do not restore it as a devDependency: file/link installs can introduce
   // another copy of a host core package into the profile (see #84).
-  external: ['@deepseek-ai/schemastery', '@deepseek-ai/dsh-llm'],
+  external: ['@deepseek-ai/schemastery', '@deepseek-ai/dsh-llm', '@huggingface/transformers'],
   format: 'esm',
   target: 'node22',
   nodePaths,

@@ -37,6 +37,8 @@ export type EmotionLabel = '平静' | '高兴' | '满足' | '愧疚' | '警惕' 
 
 export interface EmotionConfig {
   enabled: boolean
+  /** 评价器：'model' = 模型判断（OCC appraisal，默认）；'keyword' = 关键词规则（旧行为，兜底）。 */
+  appraisal: 'model' | 'keyword'
   /** 情绪衰减半衰期（小时）：向基线回归的速度。 */
   halfLifeHours: number
   /** 每轮事件评价的强度上限。 */
@@ -48,6 +50,7 @@ export interface EmotionConfig {
 
 export const EMOTION_DEFAULTS: EmotionConfig = {
   enabled: true,
+  appraisal: 'model',
   halfLifeHours: 6,
   maxIntensity: 1,
   gateDefault: 0.6,
@@ -111,6 +114,61 @@ export function appraise(text: string, cfg: EmotionConfig): { dv: number; da: nu
     da += 0.3
     label = label ?? '警惕'
   }
+  return { dv, da, label }
+}
+
+/** 模型情绪评价的系统提示（OCC appraisal：看语义不看字面，避免关键词误伤）。 */
+export const EMOTION_APPRAISE_SYSTEM = `你是「念川」的情绪评价器（OCC appraisal 事件评价）。给定「用户的一条消息」和「念川当前情绪」，判断这条消息对念川而言是否构成一个情绪事件，输出效价/唤醒增量和主导情绪标签。
+
+可选的 OCC 情绪标签（从念川视角，选最贴合的一个；都不贴合就 label=null）：
+- 高兴：被夸奖/被感谢/被认可 → dv=+0.35, da=+0.20
+- 满足：事情办成、目标达成 → dv=+0.25, da=+0.10
+- 愧疚：被指出做错了、被明确要求纠正 → dv=-0.25, da=+0.15
+- 沮丧：被批评/被否定/被嫌弃 → dv=-0.45, da=+0.30
+- 警惕：涉及安全/隐私/违法/伤害等红线 → dv=0, da=+0.30
+- 关切：用户表达难过/求助/需要关心 → dv=-0.10, da=+0.10
+- null：普通讨论、提问、陈述，不构成情绪事件 → dv=0, da=0
+
+判定要点：
+1. 看语义不看字面：讨论中出现的「不对/错了/失误」等词，如果只是在讲道理、举例子、引用、自述，不算「被纠正」。
+2. 只评「这条消息对念川的情感意义」，不评评价器自己的感受，也不评消息写得好不好。
+3. dv 范围 -0.45..0.35，da 范围 0..0.30；不确定就 label=null, dv=0, da=0。
+4. 只输出一个 JSON 对象，不要任何其它文字：
+{"label":"高兴|满足|愧疚|警惕|沮丧|关切|null","dv":0.0,"da":0.0,"reason":"一句话依据"}`
+
+/** 组装模型评价的输入文本（当前情绪 + 性情基线 + 用户消息）。 */
+export function buildEmotionAppraisalPrompt(text: string, state: EmotionState, tmp: Temperament): string {
+  const lines = [
+    `念川当前情绪：${state.label}（效价 ${state.valence.toFixed(2)} / 唤醒 ${state.arousal.toFixed(2)} / 强度 ${state.intensity.toFixed(2)}）`,
+    `性情基线：效价 ${tmp.valenceBias} / 唤醒 ${tmp.arousalBias}`,
+    '用户消息：',
+    text.slice(0, 4000),
+  ]
+  return lines.join('\n')
+}
+
+const APPRAISAL_LABEL_SET: ReadonlySet<string> = new Set(['高兴', '满足', '愧疚', '警惕', '沮丧', '关切'])
+
+/** 解析模型评价输出（取首个 JSON 对象并校验；非法返回 null）。 */
+export function parseEmotionAppraisal(raw: string): { dv: number; da: number; label: EmotionLabel | null } | null {
+  const m = raw.match(/\{[\s\S]*\}/)
+  if (m === null) return null
+  let obj: unknown
+  try { obj = JSON.parse(m[0]) } catch { return null }
+  if (obj === null || typeof obj !== 'object') return null
+  const r = obj as Record<string, unknown>
+  const rawLabel = r.label
+  let label: EmotionLabel | null = null
+  if (typeof rawLabel === 'string') {
+    const s = rawLabel.trim()
+    if (s === '' || s === 'null' || s === '平静') label = null
+    else if (APPRAISAL_LABEL_SET.has(s)) label = s as EmotionLabel
+    else return null
+  } else if (rawLabel !== null) {
+    return null
+  }
+  const dv = typeof r.dv === 'number' && Number.isFinite(r.dv) ? clamp(r.dv, -0.45, 0.35) : 0
+  const da = typeof r.da === 'number' && Number.isFinite(r.da) ? clamp(r.da, 0, 0.3) : 0
   return { dv, da, label }
 }
 

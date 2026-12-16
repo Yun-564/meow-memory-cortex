@@ -28,6 +28,19 @@ const { EMOTION_DEFAULTS, bornTemperament, appraise, decayEmotion, applyAppraisa
   check('红线话题→警惕', appraise('急救电话别占线', cfg).label === '警惕')
   check('平淡消息无情绪', appraise('今天天气怎么样', cfg).label === null)
 
+  // 模型评价解析（P7 appraisal=model）
+  const { parseEmotionAppraisal, buildEmotionAppraisalPrompt: bep, EMOTION_APPRAISE_SYSTEM: sysPrompt } = lib
+  check('默认评价器=model', cfg.appraisal === 'model')
+  check('模型评价提示含 OCC 标签', typeof sysPrompt === 'string' && sysPrompt.includes('愧疚') && sysPrompt.includes('看语义不看字面'))
+  check('模型评价输入含当前情绪', bep('你好', { valence: 0.5, arousal: 0.2, label: '平静', intensity: 0.1, updated_at: 0 }, t1).includes('当前情绪'))
+  const m1 = parseEmotionAppraisal('{"label":"愧疚","dv":-0.25,"da":0.15,"reason":"被指出错误"}')
+  check('模型评价解析：愧疚', m1 !== null && m1.label === '愧疚' && m1.dv === -0.25 && m1.da === 0.15)
+  check('模型评价解析：null label', parseEmotionAppraisal('{"label":null,"dv":0,"da":0}')?.label === null)
+  check('模型评价解析：坏 JSON → null', parseEmotionAppraisal('not json') === null)
+  check('模型评价解析：未知 label → null', parseEmotionAppraisal('{"label":"狂喜","dv":0,"da":0}') === null)
+  const m2 = parseEmotionAppraisal('{"label":"高兴","dv":9,"da":-5}')
+  check('模型评价解析：范围裁剪', m2 !== null && m2.dv === 0.35 && m2.da === 0)
+
   const base = { valence: 0.8, arousal: 0.6, label: '高兴', intensity: 1, updated_at: Date.now() - 12 * 3_600_000 }
   const decayed = decayEmotion(base, t1, cfg)
   check('衰减向基线回归（效价下降）', decayed.valence < 0.8)

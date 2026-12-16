@@ -56,7 +56,7 @@ import {
 import { CONSOLIDATE_DEFAULTS, type ConsolidateConfig } from './cluster.js'
 import { CHANGEPOINT_DEFAULTS, setChangePointGetter, type ChangePointConfig } from './changepoint.js'
 import { PERSONA_DEFAULTS, setPersonaGetter, type PersonaConfig } from './persona.js'
-import { EMOTION_DEFAULTS, applyAppraisal, appraise, behaviorModulation, bornTemperament, setEmotionGetter, type EmotionConfig, type EmotionLabel } from './emotion.js'
+import { EMOTION_DEFAULTS, EMOTION_APPRAISE_SYSTEM, applyAppraisal, appraise, buildEmotionAppraisalPrompt, parseEmotionAppraisal, behaviorModulation, bornTemperament, setEmotionGetter, type EmotionConfig, type EmotionLabel, type EmotionState, type Temperament } from './emotion.js'
 import { buildHitInjection, buildInjection, buildReinjection, clearReinjectPending, isReinjectPending, markAccessed, markReinjectPending, markSearched, readProjectQueried, readSeen, readInjected, releaseSeen } from './inject.js'
 import { migrateLegacy } from './migrate.js'
 import { buildReflectMessage, consecutiveToolSteps, PLUGIN_SOURCE, REFLECT_MARKER, scanTurn } from './reflect.js'
@@ -364,6 +364,8 @@ const config = z.object({
   emotion: z
     .object({
       enabled: z.boolean().default(true),
+      /** 情绪评价器：model=模型判断（OCC appraisal，默认）；keyword=关键词规则（旧行为/兜底）。 */
+      appraisal: z.string().default('model'),
       /** 情绪衰减半衰期（小时）。 */
       halfLifeHours: z.number().min(1).max(720).default(6),
       /** 单轮评价强度上限。 */
@@ -545,6 +547,7 @@ export function validateConfigUserLayer(value: unknown): void {
     if (v.emotion === null || typeof v.emotion !== 'object' || Array.isArray(v.emotion)) throw new Error('emotion 必须是对象')
     const ev = v.emotion as Record<string, unknown>
     if (ev.enabled !== undefined && typeof ev.enabled !== 'boolean') throw new Error('emotion.enabled 必须是布尔值')
+    if (ev.appraisal !== undefined && ev.appraisal !== 'model' && ev.appraisal !== 'keyword') throw new Error("emotion.appraisal 必须是 'model' 或 'keyword'")
     for (const k of ['halfLifeHours', 'maxIntensity', 'gateDefault', 'gateStep'] as const) {
       if (ev[k] !== undefined && typeof ev[k] !== 'number') throw new Error(`emotion.${k} 必须是数字`)
     }
@@ -706,6 +709,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
     },
     emotion: {
       enabled: em.enabled ?? EMOTION_DEFAULTS.enabled,
+      appraisal: em.appraisal === 'keyword' ? 'keyword' : (em.appraisal === 'model' ? 'model' : EMOTION_DEFAULTS.appraisal),
       halfLifeHours: typeof em.halfLifeHours === 'number' && Number.isFinite(em.halfLifeHours) && em.halfLifeHours >= 1 ? em.halfLifeHours : EMOTION_DEFAULTS.halfLifeHours,
       maxIntensity: typeof em.maxIntensity === 'number' && Number.isFinite(em.maxIntensity) && em.maxIntensity >= 0.1 ? em.maxIntensity : EMOTION_DEFAULTS.maxIntensity,
       gateDefault: typeof em.gateDefault === 'number' && Number.isFinite(em.gateDefault) && em.gateDefault >= 0.1 ? em.gateDefault : EMOTION_DEFAULTS.gateDefault,
@@ -1734,6 +1738,60 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
   })
 
   // decision 形状来自宿主事件映射，这里透传不重塑（内部只做 kind/messages 只读访问）。
+  /**
+   * P7 情绪评价（模型判断，2026-12-16）：用 ctx.llm 调一次轻量模型（delegate 模型优先，便宜）
+   * 做 OCC 事件评价，返回 {dv,da,label}。失败/超时返回 null → 调用方退回关键词规则兜底。
+   */
+  const appraiseByModel = async (
+    agent: { model?: { current?: () => { provider?: string; model?: string } | undefined } } | undefined,
+    sessionId: string,
+    text: string,
+    state: EmotionState,
+    tmp: Temperament,
+    resolvedNow: ResolvedConfig,
+    signal?: { aborted?: boolean; addEventListener?: (ev: string, fn: () => void, opts?: unknown) => void; removeEventListener?: (ev: string, fn: () => void) => void },
+  ): Promise<{ dv: number; da: number; label: EmotionLabel | null } | null> => {
+    try {
+      const svc = (ctx as unknown as { get?: (name: string) => unknown; llm?: unknown }).get?.('llm')
+        ?? (ctx as unknown as { llm?: unknown }).llm
+      const llm = svc as { stream?: (opts: unknown) => AsyncIterable<{ type?: string; text?: string; reason?: { kind?: string } }> } | undefined
+      if (llm === undefined || typeof llm.stream !== 'function') return null
+      let cur: { provider?: string; model?: string } | undefined
+      try { cur = agent?.model?.current?.() } catch { cur = undefined }
+      const spec = resolvedNow.delegate.modelSpec
+      const provider = spec?.provider ?? cur?.provider
+      const model = spec?.model ?? cur?.model
+      if (typeof provider !== 'string' || typeof model !== 'string' || provider === '' || model === '') return null
+      const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(), 8000)
+      const onAbort = (): void => ac.abort()
+      if (signal && signal.aborted === true) { clearTimeout(timer); return null }
+      try { signal?.addEventListener?.('abort', onAbort, { once: true }) } catch { /* 宿主 signal 无监听接口：只靠超时 */ }
+      try {
+        const stream = llm.stream({
+          provider,
+          model,
+          system: EMOTION_APPRAISE_SYSTEM,
+          messages: [{ role: 'user', content: [{ type: 'text', text: buildEmotionAppraisalPrompt(text, state, tmp) }] }],
+          temperature: 0,
+          sessionId,
+          signal: ac.signal,
+        })
+        let out = ''
+        for await (const chunk of stream) {
+          if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') out += chunk.text
+          if (chunk && chunk.type === 'finish' && chunk.reason !== undefined && chunk.reason.kind !== undefined && chunk.reason.kind !== 'stop') return null
+        }
+        return parseEmotionAppraisal(out)
+      } finally {
+        clearTimeout(timer)
+        try { signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
+      }
+    } catch {
+      return null
+    }
+  }
+
   const preStepInject = async ({ agent, signal }: { agent: any; signal: { aborted: boolean } }, decision: any): Promise<unknown> => {
     const t0 = Date.now()
     if (decision === undefined || decision.kind !== 'enter' || signal.aborted) return decision
@@ -1912,7 +1970,18 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             const em = db.emotionOf()
             const temperament = em?.temperament ?? bornTemperament()
             const state = em?.state ?? { valence: 0, arousal: 0, label: '平静' as EmotionLabel, intensity: 0, updated_at: Date.now() }
-            const ap = appraise(text, resolved.emotion)
+            // P7 情绪评价：默认模型判断（OCC appraisal，看语义避免关键词误伤）；失败/超时回退关键词规则。
+            let ap: { dv: number; da: number; label: EmotionLabel | null }
+            if (resolved.emotion.appraisal === 'model') {
+              try {
+                const mp = await appraiseByModel(agent, sid, text, state, temperament, resolved, signal)
+                ap = mp ?? appraise(text, resolved.emotion)
+              } catch {
+                ap = appraise(text, resolved.emotion)
+              }
+            } else {
+              ap = appraise(text, resolved.emotion)
+            }
             const next = applyAppraisal(state, temperament, resolved.emotion, ap, Date.now())
             db.saveEmotion(temperament, next)
             // 注入门控：只有"有情绪事件"或"情绪显著非中性"才注入（平静状态零开销，
@@ -2612,7 +2681,7 @@ export { CONSOLIDATE_DEFAULTS, clusterCandidates, type ConsolidateConfig, type C
 export { CHANGEPOINT_DEFAULTS, changePointAllowed, advanceStatus, changePointConfigOf, setChangePointGetter, type ChangePointConfig, type ChangePointStatus, type ChangePoint } from './changepoint.js'
 export { PERSONA_DEFAULTS, findPersona, personaDue, collectPersona, personaConfigOf, setPersonaGetter, type PersonaConfig, type PersonaMaterial } from './persona.js'
 export { LINK_KINDS, LINK_KIND_CN, type Link, type LinkKind } from './link.js'
-export { EMOTION_DEFAULTS, bornTemperament, appraise, decayEmotion, applyAppraisal, behaviorModulation, emotionConfigOf, setEmotionGetter, clamp, type EmotionConfig, type EmotionState, type EmotionLabel, type Temperament } from './emotion.js'
+export { EMOTION_DEFAULTS, EMOTION_APPRAISE_SYSTEM, bornTemperament, appraise, buildEmotionAppraisalPrompt, parseEmotionAppraisal, decayEmotion, applyAppraisal, behaviorModulation, emotionConfigOf, setEmotionGetter, clamp, type EmotionConfig, type EmotionState, type EmotionLabel, type Temperament } from './emotion.js'
 export { fillTemplate, keyedValue, resolveSlotText, setPromptLang, getPromptLang, DEFAULT_LANG, SLOTS } from './prompt-loader.js'
 export { DEFAULT_HOME_DIR, activeHomeDir, setActiveHomeDir, dshHomeDir, pluginRootDir, homeDirPresets, resolveHomeDir, switchHomeDir, type HomeDirSwitch } from './home-dir.js'
 export { setMemoryToolGate, registerMemoryTools } from './tools.js'

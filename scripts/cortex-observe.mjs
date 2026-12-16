@@ -49,6 +49,10 @@ for (const r of hitRows.slice(0, 3)) console.log(`  - hit${r.hit_count} ${String
 const vecN = one(`SELECT COUNT(*) AS n FROM vec`).n
 const totalAll = levels.reduce((s, lv) => s + one(`SELECT COUNT(*) AS n FROM ${lv}`).n, 0)
 console.log(`[P1 向量] vec=${vecN} 条目=${totalAll} 覆盖率=${totalAll > 0 ? (vecN / totalAll).toFixed(2) : '-'} ${vecN < totalAll ? '(<<< 旧条目无向量，联想覆盖不全)' : ''}`)
+// P1 稠密语义向量（本地 ONNX bge-small-zh-v1.5）覆盖：回填中则提示
+let denseN = 0
+try { denseN = one(`SELECT COUNT(*) AS n FROM dense_vec`).n } catch { denseN = 0 }
+console.log(`[P1 稠密] dense_vec=${denseN} 条目=${totalAll} 覆盖率=${totalAll > 0 ? (denseN / totalAll).toFixed(2) : '-'} ${denseN < totalAll ? '(回填中：重启后每轮消息后台补 16 条)' : ''}`)
 
 // 5. dream 日志扫 P0/P2 事件
 let decayLines = 0

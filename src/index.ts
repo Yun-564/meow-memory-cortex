@@ -398,6 +398,14 @@ const config = z.object({
       enabled: z.boolean().default(false),
     })
     .default({}),
+  /** §7.11 清醒流：每轮注入 live-state 快照（heartbeat 写的心跳状态；默认关）。 */
+  liveState: z
+    .object({
+      enabled: z.boolean().default(false),
+      file: z.string().default('D:/记忆/清醒流/live-state.json'),
+      maxAgeMin: z.number().min(1).max(1440).default(30),
+    })
+    .default({}),
 })
 
 // DSH settings requires a volatile root schema. Legacy parsers return a plain
@@ -629,6 +637,8 @@ interface ResolvedConfig {
   privacy: { enabled: boolean }
   /** §7.8 时间模型：会话间变化差分注入（注入期消费；默认关）。 */
   timeTrack: { enabled: boolean }
+  /** §7.11 清醒流：每轮注入 live-state 快照（默认关）。 */
+  liveState: { enabled: boolean; file: string; maxAgeMin: number }
   /** 工作区停用名单（#28）：原样保留，判定时路径归一。 */
   disabledWorkspaces: string[]
 }
@@ -640,6 +650,7 @@ function resolveConfig(config: unknown): ResolvedConfig {
   const bk = (c.backup ?? {}) as { enabled?: boolean }
   const pv = (c.privacy ?? {}) as { enabled?: boolean }
   const tt = (c.timeTrack ?? {}) as { enabled?: boolean }
+  const ls = (c.liveState ?? {}) as { enabled?: boolean; file?: string; maxAgeMin?: number }
   const dc = (c.decay ?? {}) as Partial<DecayConfig>
   const sm = (c.semantic ?? {}) as Partial<SemanticConfig>
   const cs = (c.consolidate ?? {}) as Partial<ConsolidateConfig>
@@ -734,6 +745,40 @@ function resolveConfig(config: unknown): ResolvedConfig {
     timeTrack: {
       enabled: tt.enabled ?? false,
     },
+    liveState: {
+      enabled: ls.enabled ?? false,
+      file: typeof ls.file === 'string' && ls.file.trim() ? ls.file : 'D:/记忆/清醒流/live-state.json',
+      maxAgeMin: typeof ls.maxAgeMin === 'number' && Number.isFinite(ls.maxAgeMin) && ls.maxAgeMin >= 1 ? ls.maxAgeMin : 30,
+    },
+  }
+}
+
+/** §7.11 清醒流：读 heartbeat 写的 live-state.json，生成一行可注入的快照（超龄/缺失返回 null）。 */
+function buildLiveStateLine(cfg: { enabled: boolean; file: string; maxAgeMin: number }): string | null {
+  if (!cfg.enabled) return null
+  try {
+    if (!existsSync(cfg.file)) return null
+    const st = JSON.parse(readFileSync(cfg.file, 'utf8')) as {
+      phase?: string
+      updatedAt?: string
+      awakeSeconds?: number
+      emotion?: { label?: string; valence?: number; arousal?: number; intensity?: number } | null
+      lastThought?: { text?: string } | null
+    }
+    const upd = Date.parse(st.updatedAt ?? '')
+    if (!Number.isFinite(upd)) return null
+    if ((Date.now() - upd) / 60000 > cfg.maxAgeMin) return null
+    const parts: string[] = []
+    if (st.phase) parts.push(st.phase)
+    if (st.emotion && st.emotion.label) {
+      parts.push(`${st.emotion.label}（效价 ${st.emotion.valence ?? '?'} / 唤醒 ${st.emotion.arousal ?? '?'} / 强度 ${st.emotion.intensity ?? '?'}）`)
+    }
+    if (typeof st.awakeSeconds === 'number') parts.push(`已醒 ${Math.round(st.awakeSeconds / 60)} 分钟`)
+    if (st.lastThought?.text) parts.push(`最近念头「${st.lastThought.text}」`)
+    const hhmm = new Date(upd).toTimeString().slice(0, 5)
+    return `【心跳】念川刚才的状态（${hhmm}）：${parts.join(' · ')}。这是她自己心跳里流的念头，仅供参考，不必每次提起。`
+  } catch {
+    return null
   }
 }
 
@@ -1892,10 +1937,12 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         timeTrack: resolved.timeTrack,
       }, resolved.projectDir)
       clearReinjectPending(ws, sid, resolved.projectDir)
-      if (reinj !== null) {
+      const reinjLs = buildLiveStateLine(resolved.liveState)
+      if (reinj !== null || reinjLs !== null) {
+        const reinjText = [reinj?.text, reinjLs].filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n\n')
         const rewritten = [...decision.messages]
-        rewritten.splice(rewritten.indexOf(lastUser), 0, createMemorySnapshotMessage(reinj.text, { kind: 'reinjection', ids: reinj.injectedIds }))
-        ctx.logger.info(`meow-memory: post-compaction memory re-injected (${reinj.text.length} chars)`)
+        rewritten.splice(rewritten.indexOf(lastUser), 0, createMemorySnapshotMessage(reinjText, { kind: 'reinjection', ids: reinj?.injectedIds ?? [] }))
+        ctx.logger.info(`meow-memory: post-compaction memory re-injected (${reinjText.length} chars)`)
         return { ...decision, messages: rewritten }
       }
       return decision
@@ -1935,10 +1982,12 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
             semantic: resolved.semantic,
             timeTrack: resolved.timeTrack,
           }, resolved.projectDir)
-          if (injected) {
+          const initLs = buildLiveStateLine(resolved.liveState)
+          if (injected || initLs !== null) {
+            const initText = [injected?.text, initLs].filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n\n')
             const rewritten = [...decision.messages]
-            rewritten.splice(rewritten.indexOf(firstUser), 0, createMemorySnapshotMessage(injected.text, { kind: 'initial', ids: injected.injectedIds }))
-            ctx.logger.info(`meow-memory: inserted memory snapshot (${injected.text.length} chars) before first user message`)
+            rewritten.splice(rewritten.indexOf(firstUser), 0, createMemorySnapshotMessage(initText, { kind: 'initial', ids: injected?.injectedIds ?? [] }))
+            ctx.logger.info(`meow-memory: inserted memory snapshot (${initText.length} chars) before first user message`)
             return { ...decision, messages: rewritten }
           }
         }
@@ -2054,8 +2103,9 @@ async function applyInner(ctx: Context, config: unknown): Promise<void> {
         try {
           appendFileSync(join(ws, resolved.projectDir, 'dream-debug.log'), `[${new Date().toISOString()}] hit-chain pid=${process.pid} sid=${shortSessionId(sid)} textLen=${text.length} hit=${hit === null ? 'null' : 'yes'}${emotionLine !== null ? ' emo=yes' : ''}\n`)
         } catch { /* 日志失败不阻塞 */ }
-        if (hit !== null || emotionLine !== null) {
-          const body = [hit?.text, emotionLine].filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n\n')
+        const liveStateLine = buildLiveStateLine(resolved.liveState)
+        if (hit !== null || emotionLine !== null || liveStateLine !== null) {
+          const body = [hit?.text, emotionLine, liveStateLine].filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n\n')
           const rewritten = [...decision.messages]
           rewritten.splice(rewritten.indexOf(lastUser), 0, createMemorySnapshotMessage(body, { kind: 'hit', ids: hit?.injectedIds ?? [] }))
           return { ...decision, messages: rewritten }

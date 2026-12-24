@@ -154,6 +154,14 @@ try {
   const em = db.prepare(`SELECT label, valence, arousal, intensity, updated_at FROM emotion_state WHERE id = 1`).get()
   if (em) {
     console.log(`[P7 情绪] ${em.label} 效价=${Number(em.valence).toFixed(2)} 唤醒=${Number(em.arousal).toFixed(2)} 强度=${Number(em.intensity).toFixed(2)} 更新于${((now - em.updated_at) / 3_600_000).toFixed(1)}h前`)
+    // 情绪异常告警（2026-12-24 加：防 appraise 误判/异常持续，异常时巡检标黄）
+    const val = Number(em.valence), inten = Number(em.intensity)
+    const ageH = (now - em.updated_at) / 3_600_000
+    const alerts = []
+    if (val < -0.3 || inten > 0.85) alerts.push(`效价/强度越界（效价 ${val.toFixed(2)}，强度 ${inten.toFixed(2)}）`)
+    if (['愧疚', '沮丧'].includes(em.label) && inten >= 0.5) alerts.push(`持续负面情绪 ${em.label}（强度 ${inten.toFixed(2)}）`)
+    if (val < 0 && ageH > 6) alerts.push(`负面情绪已 ${ageH.toFixed(1)}h 未回到基线`)
+    console.log(alerts.length ? `[P7 情绪告警] ⚠ ${alerts.join('；')} —— 建议复核 appraisal/近期对话，必要时让用户确认` : '[P7 情绪告警] 无')
   } else {
     console.log('[P7 情绪] 未出生（emotion_state 空——首条用户消息时出生锚定）')
   }
